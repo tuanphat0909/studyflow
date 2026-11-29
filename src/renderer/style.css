@@ -277,3 +277,15 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .side { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .streak { font-size: 13px; font-weight: 600; color: var(--warn-ink); }
 #review-list .stat-head .practice-btn { margin-left: 6px; }
+.quick-tick { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: var(--surface-2); font-size: 14px; }
+.week-bar #btn-week-review { margin-left: auto; }
+.week-bar #btn-week-review + #go-today { margin-left: 6px; }
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0 4px; }
+.kpis div { background: var(--surface-2); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; }
+.kpis strong { font-size: 26px; }
+.kpis span { font-size: 12px; color: var(--muted); }
+.mistakes { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
+.mistakes li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.mistakes li:last-child { border-bottom: 0; }
+.badge { flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--warn-bg); color: var(--warn-ink); }

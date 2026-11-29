@@ -51,5 +51,47 @@
     return next;
   }
 
-  return { activeDays, streak, logReview, MIN_REVIEWS };
+  const BEHIND_BELOW = 0.7;        // less than 70% of a subject's sessions so far = falling behind
+  const JUST_FINISHED_MIN = 180;   // older than 3 hours: the missed-session banner takes over
+
+  /*
+   * Week summary for the Sunday review. Only sessions up to `today` count, so the
+   * rest of the week is never reported as "behind" before it has happened.
+   * days: [{ key, blocks }] from the scheduler.
+   */
+  function weekSummary({ days, done, activity, today }) {
+    const subjects = {};
+    let planned = 0;
+    let completed = 0;
+    let reviews = 0;
+    for (const day of days) {
+      if (activity && activity[day.key]) reviews += activity[day.key].reviews || 0;
+      if (day.key > today) continue;
+      for (const b of day.blocks) {
+        if (b.type !== 'study' || !b.subjectId) continue;
+        const s = subjects[b.subjectId] || (subjects[b.subjectId] = { planned: 0, done: 0, minutes: 0 });
+        s.planned++;
+        planned++;
+        if (done[b.id]) { s.done++; completed++; s.minutes += b.end - b.start; }
+      }
+    }
+    // Worst first: the summary leads with the one subject that needs attention most.
+    const rateOf = id => subjects[id].done / subjects[id].planned;
+    const behind = Object.keys(subjects)
+      .filter(id => subjects[id].planned >= 2 && rateOf(id) < BEHIND_BELOW)
+      .sort((a, b) => rateOf(a) - rateOf(b));
+    return { subjects, rate: planned ? completed / planned : 0, reviews, behind };
+  }
+
+  // The study block of `day` that ended most recently (within 3 h) and is not ticked yet.
+  function justFinished(day, done, nowMin) {
+    let best = null;
+    for (const b of day.blocks) {
+      if (b.type !== 'study' || done[b.id] || b.end > nowMin || nowMin - b.end > JUST_FINISHED_MIN) continue;
+      if (!best || b.end > best.end) best = b;
+    }
+    return best;
+  }
+
+  return { activeDays, streak, logReview, weekSummary, justFinished, MIN_REVIEWS };
 });

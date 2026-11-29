@@ -35,6 +35,7 @@
       <button id="prev-week" class="icon-btn" type="button" aria-label="Tuần trước">‹</button>
       <span id="week-range" class="muted"></span>
       <button id="next-week" class="icon-btn" type="button" aria-label="Tuần sau">›</button>
+      <button id="btn-week-review" class="btn ghost small" type="button">Tổng kết tuần</button>
       <button id="go-today" class="btn ghost small" type="button">Hôm nay</button>
     </div>
     <nav id="week" class="week"></nav>
@@ -91,6 +92,14 @@
       <button id="plan-close" class="icon-btn" type="button" aria-label="Đóng">×</button>
     </div>
     <div id="plan-body" class="settings-form"></div>
+  </dialog>
+
+  <dialog id="week-review" class="dialog">
+    <div class="dialog-head">
+      <h2>Tổng kết tuần</h2>
+      <button id="week-review-close" class="icon-btn" type="button" aria-label="Đóng">×</button>
+    </div>
+    <div id="week-review-body" class="settings-form"></div>
   </dialog>
 
   <div id="toasts" class="toasts" aria-live="assertive"></div>
