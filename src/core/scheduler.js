@@ -147,6 +147,7 @@
    * the window is filled with normal focus/break sessions.
    */
   function fillWindow(blocks, start, end, s, pending, hint) {
+    const groupSize = s.subjects.filter(x => !x.continuous && Number(x.quotaMin) > 0).length;
     let cursor = start;
     for (let i = 0; i < pending.length;) {
       const sub = pending[i];
@@ -161,20 +162,63 @@
       }
     }
 
-    let sessions = 0;
-    while (end - cursor >= MIN_SESSION) {
-      const len = Math.min(s.focusMin, end - cursor);
-      const block = { type: 'study', start: cursor, end: cursor + len };
+    const plan = planSessions(end - cursor, s, groupSize);
+    for (let i = 0; i < plan.count; i++) {
+      const block = { type: 'study', start: cursor, end: cursor + plan.length };
       if (hint) block.hint = hint;
       blocks.push(block);
-      cursor += len;
-      sessions++;
-      const isLong = sessions % s.longBreakEvery === 0;
-      const brk = isLong ? s.longBreakMin : s.shortBreakMin;
-      if (end - (cursor + brk) < MIN_SESSION) break; // no room for another session after the break
-      blocks.push({ type: 'break', long: isLong, start: cursor, end: cursor + brk });
-      cursor += brk;
+      cursor += plan.length;
+      if (i < plan.breaks.length) {
+        const brk = plan.breaks[i];
+        blocks.push({ type: 'break', long: brk.long, start: cursor, end: cursor + brk.min });
+        cursor += brk.min;
+      }
     }
+  }
+
+  /*
+   * Decide HOW MANY sessions fit first, then give them all the same length.
+   * Filling greedily with full-length sessions leaves a short leftover at the
+   * end (50 + 50 + 30), so whichever subject lands last is always short-changed.
+   * Equal lengths (43 + 43 + 43) keep every subject's evening the same.
+   */
+  function breaksFor(count, s) {
+    const list = [];
+    for (let i = 1; i < count; i++) {
+      const long = i % s.longBreakEvery === 0;
+      list.push({ long, min: long ? s.longBreakMin : s.shortBreakMin });
+    }
+    return list;
+  }
+  function lengthFor(available, count, s) {
+    const breakTotal = breaksFor(count, s).reduce((a, b) => a + b.min, 0);
+    return Math.floor((available - breakTotal) / count);
+  }
+
+  /*
+   * `groupSize` is the number of revision subjects sharing these slots. With 3
+   * subjects, 4 slots means one subject always gets an extra one; so when it
+   * keeps every session at least MIN_SESSION long, the count is rounded up to
+   * a multiple of the group (4 -> 6). Each subject then gets the same number
+   * of sessions, spread across the day, which also spaces out its revision.
+   */
+  function planSessions(available, s, groupSize) {
+    let used = 0;
+    let count = 0;
+    while (available - used >= MIN_SESSION) {
+      used += Math.min(s.focusMin, available - used);
+      count++;
+      const long = count % s.longBreakEvery === 0;
+      const min = long ? s.longBreakMin : s.shortBreakMin;
+      if (available - (used + min) < MIN_SESSION) break; // no room for another session after the break
+      used += min;
+    }
+    if (count && groupSize > 1 && count % groupSize !== 0) {
+      const rounded = Math.ceil(count / groupSize) * groupSize;
+      if (lengthFor(available, rounded, s) >= MIN_SESSION) count = rounded;
+    }
+    const length = count ? Math.min(s.focusMin, lengthFor(available, count, s)) : 0;
+    return { count, length, breaks: breaksFor(count, s) };
   }
 
   function schoolDayLayout(s, pending) {

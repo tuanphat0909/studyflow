@@ -59,6 +59,27 @@ test('school subjects stay balanced over a week (within one session)', () => {
   assert.ok(Math.max(...school) - Math.min(...school) <= 50, `unbalanced: ${school.join(', ')}`);
 });
 
+test('on school days the three revision subjects get exactly the same minutes', () => {
+  for (const day of week().filter(d => d.isSchool)) {
+    const t = studyMinutesBySubject([day]);
+    assert.ok(t.jpd113 === t.jpd123 && t.jpd123 === t.mae101, `${day.key}: ${t.jpd113}/${t.jpd123}/${t.mae101}`);
+  }
+});
+
+test('over a full week the revision subjects are equal (within 5 minutes)', () => {
+  const t = studyMinutesBySubject(week());
+  const school = [t.jpd113, t.jpd123, t.mae101];
+  assert.ok(Math.max(...school) - Math.min(...school) <= 5, `unequal week: ${school.join(', ')}`);
+});
+
+test('revision sessions are never shorter than the minimum session length', () => {
+  for (const day of week()) {
+    for (const b of day.blocks) {
+      if (b.type === 'study') assert.ok(b.end - b.start >= S.MIN_SESSION, `${day.key} ${b.subjectId} is ${b.end - b.start} min`);
+    }
+  }
+});
+
 test('the same school subject is never scheduled twice in a row', () => {
   for (const day of week()) {
     const order = day.blocks.filter(b => b.type === 'study').map(b => b.subjectId);
