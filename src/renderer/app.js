@@ -36,8 +36,26 @@
     const merged = Object.assign(base, saved);
     merged.restDay = Object.assign(S.cloneDefaults().restDay, saved.restDay || {});
     if (!Array.isArray(merged.subjects) || !merged.subjects.length) merged.subjects = S.cloneDefaults().subjects;
+    if ((saved.version || 0) < 4) migrateToV4(merged);
     merged.version = S.DEFAULTS.version;
     return merged;
+  }
+
+  /*
+   * v4 (shorter evenings, alternating video courses). Saved values win over
+   * defaults, so without this an older install would keep 02:00 and two
+   * video courses a night. Only values still equal to the OLD defaults are
+   * changed: anything the user set themselves is left alone.
+   */
+  function migrateToV4(s) {
+    const d = S.DEFAULTS;
+    if (s.eveningEnd === '02:00') s.eveningEnd = d.eveningEnd;
+    if (s.restDay.wake === '09:00') s.restDay.wake = d.restDay.wake;
+    s.restDay.segments = S.cloneDefaults().restDay.segments;
+    s.alternateVideos = d.alternateVideos;
+    s.subjects = s.subjects.map(sub => (sub.id === 'js' && sub.name === 'JavaScript')
+      ? Object.assign({}, sub, { id: 'backend', name: 'Backend' })
+      : sub);
   }
 
   let settings = withDefaults(load(KEYS.settings, null));
@@ -350,9 +368,12 @@
 
     const day = dayOf(selected);
     const video = settings.subjects.filter(x => x.continuous && Number(x.quotaMin) > 0);
-    $('ratio-note').textContent = day.beforeStart ? '' :
-      (video.length ? 'Học liền mỗi ngày: ' + video.map(x => x.name + ' ' + durationLabel(Number(x.quotaMin))).join(', ') + '. ' : '') +
-      'Thời gian còn lại hôm nay (' + durationLabel(day.capacity) + ') chia cho các môn ôn bài theo tỉ lệ, môn sắp thi được ưu tiên.';
+    const names = video.map(x => x.name).join(' / ');
+    const videoText = !video.length ? '' : settings.alternateVideos && video.length > 1
+      ? 'Ngày đi học luân phiên một khoá video (' + names + '), ngày nghỉ học cả hai. '
+      : 'Học liền mỗi ngày: ' + video.map(x => x.name + ' ' + durationLabel(Number(x.quotaMin))).join(', ') + '. ';
+    $('ratio-note').textContent = day.beforeStart ? '' : videoText +
+      'Thời gian còn lại hôm nay (' + durationLabel(day.capacity) + ') chia đều cho các môn ôn bài, môn sắp thi được ưu tiên.';
   }
 
   function renderAll() {
@@ -405,7 +426,10 @@
       '<div class="two">' + num('longBreakMin', 'Nghỉ dài (phút)', 10, 60) + num('longBreakEvery', 'Nghỉ dài sau mỗi (buổi)', 2, 8) + '</div>' +
       '<div class="two">' + num('remindBeforeMin', 'Nhắc trước (phút)', 1, 30) + num('videoBreakMin', 'Nghỉ sau buổi học liền (phút)', 5, 45) + '</div>' +
       '</section>' +
-      '<section><h3>Môn học</h3><p class="muted small">Môn “học liền” (khoá video) được xếp nguyên một khối đúng số phút/ngày. ' +
+      '<section><h3>Môn học</h3>' +
+      '<label class="switch"><input type="checkbox" name="alternateVideos"' + (s.alternateVideos ? ' checked' : '') +
+      '><span>Ngày đi học chỉ học một khoá video, luân phiên từng ngày</span></label>' +
+      '<p class="muted small">Môn “học liền” (khoá video) được xếp nguyên một khối đúng số phút/ngày. ' +
       'Các môn còn lại chia phần thời gian dư theo tỉ lệ phút/ngày. Môn có ngày thi trong 14 ngày tới được tự động tăng giờ.</p>' +
       subjects +
       '<button type="button" class="btn ghost small" id="add-subject">+ Thêm môn</button></section>';
@@ -437,6 +461,7 @@
     num('longBreakEvery', 2, 8);
     num('remindBeforeMin', 1, 30);
     num('videoBreakMin', 5, 45);
+    next.alternateVideos = fd.get('alternateVideos') === 'on';
     next.subjects = next.subjects.map((sub, i) => {
       const quota = Number(fd.get('sub-quota-' + i));
       return Object.assign({}, sub, {

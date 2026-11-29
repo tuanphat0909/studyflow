@@ -11,6 +11,7 @@ when every session starts, even while the window is closed to the tray.
 
 - **Automatic daily plan**: school hours, evening self-study, breaks and bedtime, generated from a few settings.
 - **Unsplittable sessions** for video courses: a 2-hour lesson is never cut in half.
+- **Alternating courses**: school days take one video course, rotating day by day; the rest day takes all of them.
 - **Ratio-based revision**: the remaining time is shared between school subjects by weight, balanced across the week.
 - **Exam awareness**: a subject with an exam within 14 days automatically gets more time.
 - **Recovery day**: the weekly day off has its own template (later wake-up, weekly consolidation, early night) so Monday starts rested.

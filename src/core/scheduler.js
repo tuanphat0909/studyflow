@@ -23,8 +23,9 @@
 
   /*
    * Rest-day template. The reasoning behind each piece:
-   * - Wake 09:00 after a 02:00 night = 7h, paying back part of the week's sleep debt
-   *   without shifting the body clock so far that Monday 06:30 hurts.
+   * - Wake 08:00: school nights already give 7h, so there is no sleep debt to repay;
+   *   waking much later than on weekdays shifts the body clock and makes Monday 06:30 hurt.
+   *   The first 90 minutes are deliberately slow (breakfast, a walk): that is the rest.
    * - Video courses go in the morning/early afternoon while attention is fresh.
    * - School subjects get a weekly consolidation in the evening: retrieval practice
    *   (testing yourself) on the whole week is what moves material into long-term memory.
@@ -32,7 +33,7 @@
    * - Bed at 23:30 gives 7h before Monday's 06:30 wake-up: the day exists to recover.
    */
   const REST_DAY_TEMPLATE = [
-    { kind: 'rest', start: '09:00', end: '09:30', label: 'Dậy · ăn sáng · vận động nhẹ' },
+    { kind: 'rest', start: '08:00', end: '09:30', label: 'Dậy · ăn sáng · đi dạo, thong thả' },
     { kind: 'study', start: '09:30', end: '11:30' },
     { kind: 'rest', start: '11:30', end: '13:30', label: 'Ăn trưa · ngủ trưa tối đa 20 phút' },
     { kind: 'study', start: '13:30', end: '17:30' },
@@ -43,15 +44,17 @@
   ];
 
   const DEFAULTS = {
-    version: 3,
+    version: 4,
     startDate: '2026-11-30',
     schoolDays: [1, 2, 3, 4, 5, 6],
     schoolStart: '07:30',
     schoolEnd: '17:30',
     eveningStart: '19:00',
-    eveningEnd: '02:00',
+    eveningEnd: '23:30',
     morningPrepMin: 60,
-    restDay: { wake: '09:00', bed: '23:30', segments: REST_DAY_TEMPLATE },
+    // School days take ONE video course, rotating day by day; rest days take all of them.
+    alternateVideos: true,
+    restDay: { wake: '08:00', bed: '23:30', segments: REST_DAY_TEMPLATE },
     focusMin: 50,
     shortBreakMin: 10,
     longBreakMin: 25,
@@ -59,8 +62,8 @@
     videoBreakMin: 15,
     remindBeforeMin: 5,
     subjects: [
-      { id: 'js', name: 'JavaScript', note: 'Khoá video', quotaMin: 120, continuous: true, exam: '', color: '#c9961a' },
       { id: 'react', name: 'ReactJS', note: 'Khoá video', quotaMin: 120, continuous: true, exam: '', color: '#2f86c9' },
+      { id: 'backend', name: 'Backend', note: 'Khoá video', quotaMin: 120, continuous: true, exam: '', color: '#c9961a' },
       { id: 'jpd113', name: 'JPD113', note: 'Ôn bài ở trường', quotaMin: 60, continuous: false, exam: '', color: '#cc5577' },
       { id: 'jpd123', name: 'JPD123', note: 'Ôn bài ở trường', quotaMin: 60, continuous: false, exam: '', color: '#8a5cd6' },
       { id: 'mae101', name: 'MAE101', note: 'Ôn bài ở trường', quotaMin: 60, continuous: false, exam: '', color: '#1f9b74' },
@@ -247,8 +250,29 @@
     return blocks;
   }
 
+  /*
+   * How many school days come before `date`, counted from the plan's start.
+   * Rotating by this index (not by weekday) keeps the alternation strict even
+   * when the number of school days per week is odd or changes.
+   */
+  function schoolDayIndex(date, s) {
+    let day = parseDate(s.startDate) || new Date(2026, 0, 5);
+    let count = 0;
+    while (day < date) {
+      if (isSchoolDay(day, s)) count++;
+      day = addDays(day, 1);
+    }
+    return count;
+  }
+
+  function videosFor(date, s) {
+    const all = s.subjects.filter(x => x.continuous && Number(x.quotaMin) > 0);
+    if (!s.alternateVideos || !isSchoolDay(date, s) || all.length < 2) return all;
+    return [all[schoolDayIndex(date, s) % all.length]];
+  }
+
   function dayLayout(date, s) {
-    const pending = s.subjects.filter(x => x.continuous && Number(x.quotaMin) > 0);
+    const pending = videosFor(date, s);
     const blocks = isSchoolDay(date, s) ? schoolDayLayout(s, pending) : restDayLayout(s, pending);
     const bed = bedOn(date, s);
     blocks.push({ type: 'sleep', start: bed, end: 1440 + wakeOn(addDays(date, 1), s) });
