@@ -500,10 +500,47 @@
     if (action === 'done') showToast('Đã đánh dấu xong', missed.length + ' buổi.');
   }
 
+  // ---------- review stats + streak ----------
+  function renderReview() {
+    const card = $('review-card');
+    const today = S.dateKey(new Date());
+    const srs = load('sf.srs', {});
+    const activity = load('sf.activity', {});
+    const st = window.Stats.streak(window.Stats.activeDays(done, activity), today);
+    const reviewsToday = (activity[today] && activity[today].reviews) || 0;
+    $('streak').textContent = st.current
+      ? '🔥 ' + st.current + ' ngày' + (st.activeToday ? '' : ' · học hôm nay để giữ chuỗi')
+      : (st.best ? 'Kỷ lục ' + st.best + ' ngày' : '');
+    $('streak').title = 'Chuỗi hiện tại ' + st.current + ' ngày, kỷ lục ' + st.best + ' ngày. Hôm nay đã ôn ' + reviewsToday + ' thẻ/bài.';
+    const packs = packInfo.packs.filter(p => p.cards.length || p.problems.length);
+    if (!packs.length) { card.hidden = true; return; }
+    card.hidden = false;
+    // One row per subject (several packs for one subject are added together).
+    const bySubject = {};
+    packs.forEach(p => {
+      const items = p.cards.concat(p.problems);
+      const s = window.SRS.stats(items, srs, today);
+      const row = bySubject[p.subjectId] || (bySubject[p.subjectId] = { total: 0, due: 0, mastered: 0, unseen: 0 });
+      ['total', 'due', 'mastered', 'unseen'].forEach(k => { row[k] += s[k]; });
+    });
+    $('review-list').innerHTML = Object.keys(bySubject).map(id => {
+      const r = bySubject[id];
+      const sub = subjectOf(id) || { name: id, color: 'var(--accent)' };
+      const pct = r.total ? Math.round(r.mastered / r.total * 100) : 0;
+      const status = r.due ? '<em class="exam soon">' + r.due + ' thẻ đến hạn</em>' : (r.unseen === r.total ? '<em class="exam">chưa bắt đầu</em>' : '<em class="exam">xong hôm nay</em>');
+      return '<div class="stat" style="--c:' + esc(sub.color) + '">' +
+        '<div class="stat-head"><strong>' + esc(sub.name) + '</strong>' + status +
+        '<span>' + r.mastered + '/' + r.total + ' đã thuộc</span>' +
+        '<button type="button" class="practice-btn" data-practice="' + esc(id) + '" data-tag="">Ôn</button></div>' +
+        '<div class="progress"><span style="width:' + pct + '%"></span></div></div>';
+    }).join('');
+  }
+
   function renderAll() {
     renderHeader();
     renderWarning();
     renderMissed();
+    renderReview();
     renderNow();
     renderWeek();
     renderTimeline();
@@ -789,6 +826,15 @@
     $('next-week').addEventListener('click', () => { selected = S.addDays(selected, 7); renderAll(); });
     $('go-today').addEventListener('click', () => { selected = clampToStart(S.midnight(new Date())); renderAll(); });
 
+    $('review-list').addEventListener('click', e => {
+      const btn = e.target.closest('[data-practice]');
+      if (btn && bridge) bridge.openPractice(btn.dataset.practice, '');
+    });
+    // The practice window shares this storage: refresh stats the moment a card is answered there.
+    window.addEventListener('storage', e => {
+      if (e.key === 'sf.srs' || e.key === 'sf.activity') renderReview();
+    });
+
     $('missed-banner').addEventListener('click', e => {
       const btn = e.target.closest('[data-missed]');
       if (!btn) return;
@@ -877,6 +923,7 @@
       packInfo = await bridge.listPacks();
       packSubjects = new Set(packInfo.packs.map(p => p.subjectId));
       renderTimeline();
+      renderReview();
     } catch (e) { /* packs are optional */ }
   }
 

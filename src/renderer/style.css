@@ -274,3 +274,6 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
   background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--text); }
 .banner.missed[hidden] { display: none; }
 .banner.missed .foot-group { flex-shrink: 0; }
+.side { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.streak { font-size: 13px; font-weight: 600; color: var(--warn-ink); }
+#review-list .stat-head .practice-btn { margin-left: 6px; }
