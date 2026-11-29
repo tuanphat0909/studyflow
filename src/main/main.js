@@ -36,6 +36,7 @@ async function withAi(job) {
 const APP_ID = 'com.tuanphat.studyflow';
 const ASSETS = path.join(__dirname, '..', '..', 'assets');
 
+const START_HIDDEN = process.argv.includes('--hidden');
 let win = null;
 let tray = null;
 let quitting = false;
@@ -85,7 +86,8 @@ function createWindow() {
   });
 
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  win.once('ready-to-show', () => win.show());
+  // --hidden: start in the tray without showing any window (quiet restarts after an update, tests).
+  win.once('ready-to-show', () => { if (!START_HIDDEN) win.show(); });
 
   // Closing hides to the tray so reminders keep working; "Thoát" in the tray quits for real.
   win.on('close', event => {
@@ -175,11 +177,11 @@ function openPractice(subjectId, tag) {
   const query = { subject: key, tag: tag ? String(tag) : '' };
   if (existing && !existing.isDestroyed()) {
     existing.loadFile(path.join(__dirname, '..', 'renderer', 'practice.html'), { query });
-    existing.show();
-    existing.focus();
+    if (!START_HIDDEN) { existing.show(); existing.focus(); }
     return;
   }
   const w = new BrowserWindow({
+    show: !START_HIDDEN,
     width: 980, height: 820, minWidth: 420, minHeight: 520, title: 'StudyFlow · Ôn tập',
     icon: path.join(ASSETS, 'icon.png'), backgroundColor: '#141513',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
@@ -194,6 +196,7 @@ function openExternal(subjectId) {
   const pack = listPacks(packsDir()).find(p => p.subjectId === subjectId && p.external);
   if (!pack) return false;
   const w = new BrowserWindow({
+    show: !START_HIDDEN,
     width: 1200, height: 860, title: pack.external.title, icon: path.join(ASSETS, 'icon.png'),
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   });

@@ -45,3 +45,22 @@ test('stats count unseen, due and mastered cards', () => {
 test('month boundaries are handled when scheduling', () => {
   assert.equal(SRS.review({ box: 4, due: '2026-12-28', seen: 1, wrong: 0 }, true, '2026-12-28').due, '2027-01-11');
 });
+
+test('mistakes: only items answered wrong, most-missed and weakest first', () => {
+  const items = [{ id: 'a', tags: ['Bài 1'] }, { id: 'b', tags: ['Bài 1'] }, { id: 'c', tags: ['Bài 2'] }, { id: 'd', tags: ['Bài 1'] }];
+  const states = {
+    a: { box: 3, due: TODAY, seen: 4, wrong: 1 },
+    b: { box: 1, due: TODAY, seen: 5, wrong: 3 },
+    c: { box: 1, due: TODAY, seen: 2, wrong: 2 },
+    d: { box: 4, due: TODAY, seen: 3, wrong: 0 },
+  };
+  assert.deepEqual(SRS.mistakes(items, states).map(x => x.id), ['b', 'c', 'a']);
+  assert.deepEqual(SRS.mistakes(items, states, 'Bài 1').map(x => x.id), ['b', 'a']);
+  assert.deepEqual(SRS.mistakes(items, {}), []);
+});
+
+test('mistakes: a card already mastered again sinks below the ones still weak', () => {
+  const items = [{ id: 'x', tags: [] }, { id: 'y', tags: [] }];
+  const states = { x: { box: 5, due: TODAY, seen: 9, wrong: 2 }, y: { box: 1, due: TODAY, seen: 3, wrong: 2 } };
+  assert.deepEqual(SRS.mistakes(items, states).map(x => x.id), ['y', 'x']);
+});

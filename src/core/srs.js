@@ -69,5 +69,22 @@
     return { total: cards.length, unseen, due, mastered };
   }
 
-  return { review, queue, stats, INTERVAL_DAYS, MAX_BOX };
+  /*
+   * The "mistakes notebook": items answered wrong at least once, still-weak ones first
+   * (lower box), then the most-missed. A card you got wrong but have since mastered
+   * stays listed but sinks, because it is no longer where the risk is.
+   */
+  function mistakes(items, states, tag) {
+    return items
+      .filter(it => states[it.id] && states[it.id].wrong > 0 && (!tag || (it.tags || []).includes(tag)))
+      .sort((a, b) => {
+        const sa = states[a.id];
+        const sb = states[b.id];
+        const weakA = sa.box >= 4 ? 1 : 0;
+        const weakB = sb.box >= 4 ? 1 : 0;
+        return weakA - weakB || sb.wrong - sa.wrong || sa.box - sb.box;
+      });
+  }
+
+  return { review, queue, stats, mistakes, INTERVAL_DAYS, MAX_BOX };
 });

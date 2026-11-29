@@ -1,7 +1,7 @@
 {
   "name": "studyflow",
   "productName": "StudyFlow",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Desktop study planner that builds a daily schedule around school hours and reminds you when each session starts.",
   "main": "src/main/main.js",
   "author": "Tuan Phat",
@@ -33,7 +33,8 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "StudyFlow"
+      "shortcutName": "StudyFlow",
+      "runAfterFinish": false
     }
   },
   "devDependencies": {
