@@ -10,7 +10,8 @@
   const S = window.Scheduler;
   const bridge = window.studyflow || null;
   // Goals ("what to study in this session") are content, kept apart from settings ("how to schedule").
-  const KEYS = { settings: 'sf.settings', done: 'sf.done', fired: 'sf.fired', goals: 'sf.goals' };
+  const KEYS = { settings: 'sf.settings', done: 'sf.done', fired: 'sf.fired', goals: 'sf.goals', resolved: 'sf.resolved' };
+  const MISSED_LOOKBACK_DAYS = 7; // older misses are history, not something to re-plan
   const WEEKDAY_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
   const WEEKDAY_FULL = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
   const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
@@ -422,9 +423,87 @@
       'Thời gian còn lại hôm nay (' + durationLabel(day.capacity) + ') chia đều cho các môn ôn bài, môn sắp thi được ưu tiên.';
   }
 
+  // ---------- missed sessions -> confirm -> re-plan ----------
+  let resolved = load(KEYS.resolved, {}); // { 'date:subjectId': 'done' | 'moved' | 'skipped' }
+  let missedHidden = false;
+
+  /*
+   * A session is "missed" when its day has passed, it had a goal, none of that subject's
+   * blocks that day were ticked, and the user has not answered about it yet.
+   */
+  function findMissed() {
+    const today = S.midnight(new Date());
+    const start = S.parseDate(settings.startDate) || today;
+    const out = [];
+    for (let i = MISSED_LOOKBACK_DAYS; i >= 1; i--) {
+      const date = S.addDays(today, -i);
+      if (date < start) continue;
+      const day = dayOf(date);
+      const bySubject = {};
+      day.blocks.filter(b => b.type === 'study' && !b.prep && b.subjectId).forEach(b => {
+        (bySubject[b.subjectId] = bySubject[b.subjectId] || []).push(b);
+      });
+      Object.keys(bySubject).forEach(subjectId => {
+        const key = day.key + ':' + subjectId;
+        const goal = goals[day.key] && goals[day.key][subjectId];
+        if (!goal || resolved[key] || bySubject[subjectId].some(b => done[b.id])) return;
+        if (window.Reflow.isPinned(goal) || /^Ngày thi/.test(goal)) return;
+        out.push({ date: day.key, subjectId, key, blocks: bySubject[subjectId] });
+      });
+    }
+    return out;
+  }
+
+  function renderMissed() {
+    const el = $('missed-banner');
+    const missed = missedHidden ? [] : findMissed();
+    if (!missed.length) { el.hidden = true; return; }
+    el.hidden = false;
+    const names = missed.map(m => ((subjectOf(m.subjectId) || {}).name || m.subjectId) + ' ' + m.date.slice(8) + '/' + m.date.slice(5, 7));
+    el.innerHTML = '<div><strong>' + missed.length + ' buổi học đã qua nhưng chưa tick xong:</strong> ' + esc(names.join(', ')) + '.' +
+      '<br><span class="small">Nếu đã học thì đánh dấu xong. Nếu lỡ, app dời nội dung sang buổi kế tiếp và giữ nguyên lịch đề thử, ôn trước thi.</span></div>' +
+      '<div class="foot-group"><button type="button" class="btn small" data-missed="done">Đã học rồi</button>' +
+      '<button type="button" class="btn ghost small" data-missed="move">Dời sang buổi sau</button>' +
+      '<button type="button" class="btn ghost small" data-missed="later">Để sau</button></div>';
+  }
+
+  function resolveMissed(action) {
+    const missed = findMissed();
+    const warnings = [];
+    if (action === 'done') {
+      missed.forEach(m => { m.blocks.forEach(b => { done[b.id] = Date.now(); }); resolved[m.key] = 'done'; });
+      save(KEYS.done, done);
+    } else if (action === 'move') {
+      const today = S.dateKey(new Date());
+      const bySubject = {};
+      missed.forEach(m => (bySubject[m.subjectId] = bySubject[m.subjectId] || []).push(m.date));
+      Object.keys(bySubject).forEach(subjectId => {
+        const goalDates = Object.keys(goals).filter(d => goals[d] && goals[d][subjectId]).sort();
+        const horizon = S.dateKey(S.addDays(S.parseDate(goalDates[goalDates.length - 1]), 1));
+        const future = window.StudyFlowApp.sessionDates(subjectId, today, horizon);
+        const subjectGoals = {};
+        goalDates.forEach(d => { subjectGoals[d] = goals[d][subjectId]; });
+        const r = window.Reflow.reflow({ goals: subjectGoals, missedDates: bySubject[subjectId], futureDates: future });
+        future.forEach(d => { if (goals[d]) delete goals[d][subjectId]; });
+        Object.keys(r.goals).forEach(d => { goals[d] = Object.assign({}, goals[d], { [subjectId]: r.goals[d] }); });
+        // Keep the history readable: the missed day shows where its work went.
+        r.cleared.forEach(d => { goals[d][subjectId] = '↪ Đã dời sang buổi sau: ' + goals[d][subjectId]; });
+        const name = (subjectOf(subjectId) || {}).name || subjectId;
+        r.warnings.forEach(w => warnings.push(name + ': ' + w));
+      });
+      missed.forEach(m => { resolved[m.key] = 'moved'; });
+      save(KEYS.goals, goals);
+    }
+    save(KEYS.resolved, resolved);
+    renderAll();
+    if (action === 'move') showToast('Đã dời lịch', warnings.length ? warnings.join(' ') : 'Nội dung bị lỡ đã chuyển sang các buổi tiếp theo.');
+    if (action === 'done') showToast('Đã đánh dấu xong', missed.length + ' buổi.');
+  }
+
   function renderAll() {
     renderHeader();
     renderWarning();
+    renderMissed();
     renderNow();
     renderWeek();
     renderTimeline();
@@ -709,6 +788,13 @@
     $('prev-week').addEventListener('click', () => { selected = S.addDays(selected, -7); renderAll(); });
     $('next-week').addEventListener('click', () => { selected = S.addDays(selected, 7); renderAll(); });
     $('go-today').addEventListener('click', () => { selected = clampToStart(S.midnight(new Date())); renderAll(); });
+
+    $('missed-banner').addEventListener('click', e => {
+      const btn = e.target.closest('[data-missed]');
+      if (!btn) return;
+      if (btn.dataset.missed === 'later') { missedHidden = true; renderMissed(); return; }
+      resolveMissed(btn.dataset.missed);
+    });
 
     $('timeline').addEventListener('click', e => {
       const btn = e.target.closest('[data-practice]');
