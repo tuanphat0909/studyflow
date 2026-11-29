@@ -48,12 +48,19 @@
         <ol id="timeline" class="timeline"></ol>
       </section>
 
-      <aside class="card">
-        <div class="card-head"><h2>Tiến độ tuần</h2><span id="week-total" class="muted small"></span></div>
-        <div id="stats" class="stats"></div>
-        <p id="ratio-note" class="muted small note"></p>
-        <p class="muted small note">Tick ô bên phải mỗi buổi khi học xong. Thanh tiến độ cho thấy bạn theo kịp lịch tới đâu.</p>
-      </aside>
+      <div class="side">
+        <section class="card" id="review-card" hidden>
+          <div class="card-head"><h2>Ôn tập hôm nay</h2><span id="streak" class="streak"></span></div>
+          <div id="review-list" class="stats"></div>
+          <p class="muted small note">Thẻ đến hạn là thẻ sắp quên: ôn đúng lúc này nhớ lâu nhất. Đã thuộc = trả lời đúng liên tiếp đủ để giãn ra 7–14 ngày.</p>
+        </section>
+        <aside class="card">
+          <div class="card-head"><h2>Tiến độ tuần</h2><span id="week-total" class="muted small"></span></div>
+          <div id="stats" class="stats"></div>
+          <p id="ratio-note" class="muted small note"></p>
+          <p class="muted small note">Tick ô bên phải mỗi buổi khi học xong. Thanh tiến độ cho thấy bạn theo kịp lịch tới đâu.</p>
+        </aside>
+      </div>
     </main>
 
     <footer class="foot muted small"><span id="app-version"></span></footer>
@@ -92,6 +99,8 @@
   <script src="../core/planner.js"></script>
   <script src="../core/outline.js"></script>
   <script src="../core/reflow.js"></script>
+  <script src="../core/srs.js"></script>
+  <script src="../core/stats.js"></script>
   <script src="app.js"></script>
   <script src="plan-wizard.js"></script>
 </body>
