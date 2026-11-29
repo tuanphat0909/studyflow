@@ -40,3 +40,8 @@
 .keys { margin-top: 12px; text-align: center; }
 kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface); }
 @media (max-width: 560px) { .options { grid-template-columns: 1fr; } .flash .front { font-size: 30px; } }
+.mistakes { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; max-height: 420px; overflow-y: auto; }
+.mistakes li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.mistakes li:last-child { border-bottom: 0; }
+.badge { flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--warn-bg); color: var(--warn-ink); }
+.badge.ok { background: var(--surface-2); color: var(--muted); }

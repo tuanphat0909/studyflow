@@ -191,6 +191,43 @@
     renderProblem();
   }
 
+  // ---------- mistakes notebook ----------
+  // Problems join the notebook as question -> answer cards, so one review covers both.
+  const asCard = p => ({ id: p.id, tags: p.tags, front: p.question, reading: '', back: p.answer });
+  function mistakeItems() { return SRS.mistakes(cards().concat(problems().map(asCard)), states); }
+
+  function startMistakes() {
+    session = { kind: 'mistakes' };
+    const list = mistakeItems();
+    if (!list.length) {
+      $('stage').innerHTML = '<div class="summary"><div class="big">0</div><p>Chưa có lỗi nào ở phần này.</p>' +
+        '<p class="muted small">Câu nào bạn trả lời sai trong thẻ ghi nhớ, trắc nghiệm hay bài tập sẽ tự vào đây.</p></div>';
+      return;
+    }
+    $('stage').innerHTML =
+      '<div class="stage-head"><strong>' + list.length + ' câu từng làm sai</strong>' +
+      '<span class="muted small">Câu còn yếu xếp trước, rồi câu sai nhiều lần</span></div>' +
+      '<div class="actions"><button type="button" class="btn" data-act="drill">Ôn các lỗi này</button>' +
+      '<button type="button" class="btn ghost" data-act="copy">Sao chép danh sách</button></div>' +
+      '<ol class="mistakes">' + list.map(it => {
+        const st = states[it.id];
+        return '<li><div><strong>' + esc(it.front) + '</strong>' + (it.reading ? ' <span class="muted">' + esc(it.reading) + '</span>' : '') +
+          '<span class="muted"> → </span>' + esc(it.back) + '</div>' +
+          '<span class="badge' + (st.box >= 4 ? ' ok' : '') + '">sai ' + st.wrong + ' lần' + (st.box >= 4 ? ' · đã nhớ lại' : '') + '</span></li>';
+      }).join('') + '</ol>';
+  }
+  function drillMistakes() {
+    const list = mistakeItems().filter(it => states[it.id].box < 4);
+    session = { kind: 'cards', queue: list.length ? list : mistakeItems(), index: 0, flipped: false, right: 0, wrong: 0 };
+    renderCards();
+  }
+  // Plain text the student can print or paste into notes: the "trang lỗi hay gặp" of the plan.
+  async function copyMistakes(button) {
+    const lines = mistakeItems().map(it => '• ' + it.front + (it.reading ? ' (' + it.reading + ')' : '') + ' — ' + it.back + '  [sai ' + states[it.id].wrong + ' lần]');
+    const text = pack.title + ' · ' + (tag || 'Tất cả') + ' · Lỗi hay gặp\n\n' + lines.join('\n');
+    try { await navigator.clipboard.writeText(text); button.textContent = 'Đã sao chép ✓'; } catch (e) { button.textContent = 'Không sao chép được'; }
+  }
+
   function renderSummary(right, total, note) {
     session = Object.assign(session || {}, { done: true });
     const pct = total ? Math.round(right / total * 100) : 0;
@@ -203,6 +240,7 @@
     renderChrome();
     if (mode === 'quiz') startQuiz();
     else if (mode === 'problems') startProblems();
+    else if (mode === 'mistakes') startMistakes();
     else startCards();
   }
 
@@ -213,6 +251,8 @@
     if (t.dataset.tag !== undefined) { tag = t.dataset.tag; start(); return; }
     if (t.dataset.mode) { mode = t.dataset.mode; start(); return; }
     if (t.dataset.opt !== undefined) { answerQuiz(Number(t.dataset.opt)); return; }
+    if (t.dataset.act === 'drill') { drillMistakes(); return; }
+    if (t.dataset.act === 'copy') { copyMistakes(t); return; }
     act(t.dataset.act);
   });
   function act(a) {

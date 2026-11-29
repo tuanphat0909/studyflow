@@ -23,6 +23,7 @@ when every session starts, even while the window is closed to the tray.
 - **Plan from materials**, offline or with AI, applied to the calendar in one click.
 - **Missed-session re-planning**: sessions that passed without being ticked are listed once; one click marks them done or moves their work to the next sessions (reviews merge first, mock exams and exam days never move).
 - **Review dashboard and streak**: per subject, cards due today and cards mastered, updated live while you practise; a day counts towards the streak with one ticked session or 10 reviews.
+- **Mistakes notebook**: everything you answered wrong, still-weak first, with a focused drill and a copy-ready list for the plan's "lỗi hay gặp" page.
 - **Practice window**: Leitner spaced repetition (0/1/3/7/14 days), quiz that targets weak cards,
   problems with answer then solution, Japanese text-to-speech, keyboard shortcuts.
 - **Study packs** are JSON files in a folder you choose, so course content stays yours and out of
