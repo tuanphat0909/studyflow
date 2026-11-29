@@ -292,14 +292,32 @@
         '<p class="muted">' + S.fmt(current.b.start) + ' – ' + S.fmt(current.b.end) +
         (blockHint(current.b) ? ' · ' + esc(blockHint(current.b)) : '') + '</p>' +
         '<div class="progress"><span style="width:' + pct.toFixed(1) + '%"></span></div>' +
-        (next ? '<p class="next">Tiếp theo · <strong>' + esc(blockTitle(next.b)) + '</strong> lúc ' + S.fmt(next.b.start) + '</p>' : '');
+        (next ? '<p class="next">Tiếp theo · <strong>' + esc(blockTitle(next.b)) + '</strong> lúc ' + S.fmt(next.b.start) + '</p>' : '') +
+        (current.b.type === 'review' ? '<p class="next"><button type="button" class="btn small" data-week-review>Mở tổng kết tuần</button></p>' : '') +
+        quickTickHtml(now);
     } else {
       el.style.setProperty('--c', 'var(--muted)');
       el.innerHTML = '<p class="eyebrow">Thời gian tự do</p>' +
         (next ? '<div class="now-row"><h2 class="now-title">' + esc(blockTitle(next.b)) + '</h2><span class="countdown">' +
           countdown(next.s - now) + '</span></div><p class="muted">Bắt đầu lúc ' + S.fmt(next.b.start) + '</p>'
-          : '<h2 class="now-title">Không có lịch</h2>');
+          : '<h2 class="now-title">Không có lịch</h2>') +
+        quickTickHtml(now);
     }
+  }
+
+  /*
+   * Ask right when a session ends: "did you finish it?" One tap here beats remembering
+   * to tick later, and keeps the missed-session banner for real misses only.
+   */
+  function quickTickHtml(now) {
+    const today = S.midnight(now);
+    const minutes = now.getHours() * 60 + now.getMinutes();
+    // Yesterday's plan day can still be running after midnight (minutes > 1440 there).
+    const found = window.Stats.justFinished(dayOf(today), done, minutes) ||
+      window.Stats.justFinished(dayOf(S.addDays(today, -1)), done, minutes + 1440);
+    if (!found) return '';
+    return '<div class="quick-tick"><span>Vừa xong <strong>' + esc(blockTitle(found)) + '</strong> (' + S.fmt(found.start) + '–' + S.fmt(found.end) + '): đã học xong?</span>' +
+      '<button type="button" class="btn small" data-quick-tick="' + esc(found.id) + '">Đã xong ✓</button></div>';
   }
 
   function studyMinutes(day) {
@@ -534,6 +552,47 @@
         '<button type="button" class="practice-btn" data-practice="' + esc(id) + '" data-tag="">Ôn</button></div>' +
         '<div class="progress"><span style="width:' + pct + '%"></span></div></div>';
     }).join('');
+  }
+
+  // ---------- weekly review (the Sunday "Tổng kết tuần" block) ----------
+  function openWeekReview() {
+    const days = weekOf(selected).filter(d => !d.beforeStart);
+    const todayKey = S.dateKey(new Date());
+    const activity = load('sf.activity', {});
+    const sum = window.Stats.weekSummary({ days, done, activity, today: todayKey });
+    const st = window.Stats.streak(window.Stats.activeDays(done, activity), todayKey);
+    const srs = load('sf.srs', {});
+    const items = packInfo.packs.flatMap(p => p.cards.concat(p.problems.map(x => ({ id: x.id, tags: x.tags, front: x.question, back: x.answer }))));
+    const mistakes = window.SRS.mistakes(items, srs).slice(0, 8);
+    const name = id => (subjectOf(id) || {}).name || (id.startsWith('exam-') ? 'Ôn thi' : id);
+    const ids = Object.keys(sum.subjects).filter(id => !id.startsWith('exam-'));
+    const range = days.length ? days[0].date.toLocaleDateString('vi-VN') + ' – ' + days[days.length - 1].date.toLocaleDateString('vi-VN') : '';
+
+    $('week-review-body').innerHTML =
+      '<p class="muted small">' + esc(range) + '</p>' +
+      '<div class="kpis">' +
+      '<div><strong>' + Math.round(sum.rate * 100) + '%</strong><span>buổi đã học</span></div>' +
+      '<div><strong>' + sum.reviews + '</strong><span>thẻ/bài đã ôn</span></div>' +
+      '<div><strong>' + st.current + '</strong><span>ngày liên tiếp (kỷ lục ' + st.best + ')</span></div></div>' +
+      '<section><h3>Theo môn</h3>' + (ids.length ? ids.map(id => {
+        const s = sum.subjects[id];
+        const pct = s.planned ? Math.round(s.done / s.planned * 100) : 0;
+        return '<div class="stat" style="--c:' + esc((subjectOf(id) || {}).color || 'var(--accent)') + '">' +
+          '<div class="stat-head"><strong>' + esc(name(id)) + '</strong>' +
+          (sum.behind.includes(id) ? '<em class="exam soon">đang chậm</em>' : '') +
+          '<span>' + s.done + '/' + s.planned + ' buổi · ' + durationLabel(s.minutes) + '</span></div>' +
+          '<div class="progress"><span style="width:' + pct + '%"></span></div></div>';
+      }).join('') : '<p class="muted">Tuần này chưa có buổi nào tới hạn.</p>') + '</section>' +
+      '<section><h3>Nhận xét</h3><p>' + esc(sum.behind.length
+        ? 'Ưu tiên trước: ' + name(sum.behind[0]) + ' (' + sum.subjects[sum.behind[0]].done + '/' + sum.subjects[sum.behind[0]].planned + ' buổi).' +
+          (sum.behind.length > 1 ? ' Cũng đang chậm: ' + sum.behind.slice(1).map(name).join(', ') + '.' : '') +
+          ' Buổi nào lỡ thì dùng "Dời sang buổi sau" để không mất nội dung.'
+        : sum.rate ? 'Bạn theo kịp lịch tất cả các môn. Giữ nhịp này tuần sau.' : 'Chưa có dữ liệu tuần này: tick ô mỗi buổi học xong để app theo dõi giúp bạn.') + '</p></section>' +
+      (mistakes.length ? '<section><h3>Câu hay sai nhất</h3><ol class="mistakes">' + mistakes.map(it =>
+        '<li><div><strong>' + esc(it.front) + '</strong><span class="muted"> → </span>' + esc(it.back) + '</div>' +
+        '<span class="badge">sai ' + srs[it.id].wrong + ' lần</span></li>').join('') + '</ol>' +
+        '<p class="muted small">Ôn lại trong cửa sổ Ôn tập → tab "Lỗi hay sai".</p></section>' : '');
+    $('week-review').showModal();
   }
 
   function renderAll() {
@@ -825,6 +884,19 @@
     $('prev-week').addEventListener('click', () => { selected = S.addDays(selected, -7); renderAll(); });
     $('next-week').addEventListener('click', () => { selected = S.addDays(selected, 7); renderAll(); });
     $('go-today').addEventListener('click', () => { selected = clampToStart(S.midnight(new Date())); renderAll(); });
+
+    $('now').addEventListener('click', e => {
+      const tick = e.target.closest('[data-quick-tick]');
+      if (tick) {
+        done[tick.dataset.quickTick] = Date.now();
+        save(KEYS.done, done);
+        renderAll();
+        showToast('Đã đánh dấu xong', 'Tiếp tục giữ chuỗi ngày học nhé.');
+      }
+      if (e.target.closest('[data-week-review]')) openWeekReview();
+    });
+    $('btn-week-review').addEventListener('click', openWeekReview);
+    $('week-review-close').addEventListener('click', () => $('week-review').close());
 
     $('review-list').addEventListener('click', e => {
       const btn = e.target.closest('[data-practice]');
