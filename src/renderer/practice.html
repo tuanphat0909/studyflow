@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>StudyFlow · Ôn tập</title>
+  <link rel="icon" href="logo.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="practice.css">
+</head>
+<body>
+  <div class="app practice">
+    <header class="top">
+      <div class="brand">
+        <img src="logo.png" alt="" width="40" height="40">
+        <div>
+          <h1 id="pack-title">Ôn tập</h1>
+          <p id="pack-sub" class="muted small"></p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="btn-external" class="btn ghost" type="button" hidden></button>
+      </div>
+    </header>
+
+    <div class="field">
+      <span>Chọn phần ôn</span>
+      <div id="tags" class="chips"></div>
+    </div>
+
+    <nav class="modes" id="modes" role="tablist">
+      <button type="button" data-mode="cards" role="tab">Thẻ ghi nhớ</button>
+      <button type="button" data-mode="quiz" role="tab">Trắc nghiệm</button>
+      <button type="button" data-mode="problems" role="tab">Bài tập</button>
+    </nav>
+
+    <section id="stage" class="card stage" aria-live="polite"></section>
+    <p class="muted small keys">Phím tắt: <kbd>Space</kbd> lật thẻ / xem đáp án · <kbd>1</kbd> chưa nhớ · <kbd>2</kbd> nhớ rồi · <kbd>Enter</kbd> câu tiếp</p>
+  </div>
+
+  <script src="../core/srs.js"></script>
+  <script src="practice.js"></script>
+</body>
+</html>

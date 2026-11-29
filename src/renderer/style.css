@@ -252,3 +252,21 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
   .exam-row { grid-template-columns: 1fr 40px 40px 32px; }
   .exam-row .mini:not(.toggle) { grid-column: 1 / -1; }
 }
+.practice-btn {
+  margin-left: 10px; vertical-align: 2px; font: inherit; font-size: 12px; font-weight: 600;
+  padding: 2px 10px; border-radius: 99px; cursor: pointer;
+  border: 1px solid var(--c); color: var(--text); background: color-mix(in srgb, var(--c) 14%, transparent);
+}
+.practice-btn:hover { background: color-mix(in srgb, var(--c) 28%, transparent); }
+.dialog.wide { width: min(780px, calc(100vw - 32px)); }
+.field select, .units-box {
+  font: inherit; color: var(--text); background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; font-size: 14px; width: 100%;
+}
+.units-box { font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; line-height: 1.5; resize: vertical; margin-bottom: 10px; }
+.plan-preview { list-style: none; margin: 8px 0 14px; padding: 0; max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.plan-preview li { display: grid; grid-template-columns: 52px 1fr; gap: 10px; padding: 7px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.plan-preview li:last-child { border-bottom: 0; }
+.plan-preview time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.settings-form .foot-group { flex-wrap: wrap; margin-bottom: 8px; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }

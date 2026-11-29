@@ -29,7 +29,17 @@
     const t = String(text).trim();
     return t.length > (max || MAX_TITLE) ? t.slice(0, (max || MAX_TITLE) - 1) + '…' : t;
   }
+  // "Bài 2 · Mua sắm (15 từ) + これ/それ…" -> "Bài 2 · Mua sắm": enough to recall or review by.
+  function label(title) {
+    return String(title).split(/\s+\(|\s+\+\s+/)[0].trim();
+  }
+  function listLabels(list) {
+    const names = Array.from(new Set(list.map(label)));
+    return names.length <= 6 ? names.join(', ') : names.slice(0, 5).join(', ') + ' và ' + (names.length - 5) + ' mục nữa';
+  }
+
   function joinTitles(list) {
+    if (list.length === 1) return shorten(list[0], 110); // one item: room for its details
     const titles = list.map(x => shorten(x, 40));
     return titles.length <= 3 ? titles.join(' + ') : titles.slice(0, 2).join(' + ') + ' + ' + (titles.length - 2) + ' mục nữa';
   }
@@ -150,12 +160,12 @@
       // Recall a unit from 1 and 3 sessions back, skipping anything studied today or already named.
       const recall = [];
       const seen = new Set(todayUnits);
-      [[1, 'buổi trước'], [3, '3 buổi trước']].forEach(([back, label]) => {
+      [[1, 'buổi trước'], [3, '3 buổi trước']].forEach(([back, when]) => {
         if (i < back) return;
         const unit = perDay[i - back].map(c => c.unit).find(u => !seen.has(u));
         if (!unit) return;
         seen.add(unit);
-        recall.push(shorten(unit, 30) + ' (' + label + ')');
+        recall.push(label(unit) + ' (' + when + ')');
       });
       goals[dates[cursor]] = (today.length ? 'Học: ' + joinTitles(today) : 'Củng cố phần đã học') +
         (recall.length ? ' · Nhắc lại 10′: ' + recall.join(', ') : '');
@@ -165,7 +175,7 @@
     const reviewGroups = partition(cleanUnits(units), sizes.review);
     for (let i = 0; i < sizes.review; i++, cursor++) {
       const group = reviewGroups[i] || reviewGroups[reviewGroups.length - 1] || [];
-      goals[dates[cursor]] = 'Ôn lần 2, tự kiểm tra (che đáp án): ' + joinTitles(group.map(u => u.title));
+      goals[dates[cursor]] = 'Ôn lần 2, tự kiểm tra (che đáp án): ' + listLabels(group.map(u => u.title));
     }
 
     const mockTexts = sizes.mock === 1
@@ -178,5 +188,18 @@
     return { goals, phases: sizes, warnings };
   }
 
-  return { plan, phaseSizes, chunkUnits, partition };
+  /*
+   * Which lesson/chapter a goal text is about, as a pack tag: "Bài 3" or "Ch2".
+   * Lets a session in the calendar open practice on exactly what it covers.
+   */
+  function tagFromText(text) {
+    const t = String(text || '');
+    const lesson = t.match(/Bài\s*(\d+)/i);
+    if (lesson) return 'Bài ' + Number(lesson[1]);
+    const chapter = t.match(/\bCh(?:apter)?\s*(\d+)/i);
+    if (chapter) return 'Ch' + Number(chapter[1]);
+    return '';
+  }
+
+  return { plan, phaseSizes, chunkUnits, partition, tagFromText };
 });
