@@ -9,7 +9,8 @@
 
   const S = window.Scheduler;
   const bridge = window.studyflow || null;
-  const KEYS = { settings: 'sf.settings', done: 'sf.done', fired: 'sf.fired' };
+  // Goals ("what to study in this session") are content, kept apart from settings ("how to schedule").
+  const KEYS = { settings: 'sf.settings', done: 'sf.done', fired: 'sf.fired', goals: 'sf.goals' };
   const WEEKDAY_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
   const WEEKDAY_FULL = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
   const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
@@ -61,6 +62,13 @@
   let settings = withDefaults(load(KEYS.settings, null));
   let done = load(KEYS.done, {});
   let fired = load(KEYS.fired, {});
+  let goals = load(KEYS.goals, {}); // { 'YYYY-MM-DD': { subjectId: 'goal text' } }
+
+  function goalFor(b) {
+    if (b.type !== 'study' || !b.subjectId) return '';
+    const day = goals[String(b.id).slice(0, 10)];
+    return (day && day[b.subjectId]) || '';
+  }
   let selected = clampToStart(S.midnight(new Date()));
 
   function clampToStart(date) {
@@ -100,6 +108,8 @@
       case 'exam': return 'Mang thẻ sinh viên, có mặt sớm 15 phút';
       case 'study': {
         if (b.prep) return 'Ôn thi · ' + b.hint;
+        const goal = goalFor(b);
+        if (goal) return 'Mục tiêu: ' + goal;
         const parts = [(subjectOf(b.subjectId) || {}).note];
         if (b.continuous) parts.push('học liền, không tách');
         if (b.hint) parts.push(b.hint);
@@ -455,7 +465,11 @@
       '<p class="muted small">App tự xếp lịch ôn, thay vào giờ khoá video: PE luyện đề 2h mỗi tối trong 7 ngày trước thi; ' +
       'FE học bài 2 ngày trước, ôn nhẹ 1h ngày trước thi. Những tối ôn thi kết thúc đúng giờ để ngủ đủ.</p>' +
       exams +
-      '<button type="button" class="btn ghost small" id="add-exam">+ Thêm kỳ thi</button></section>' +
+      '<button type="button" class="btn ghost small" id="add-exam">+ Thêm kỳ thi</button>' +
+      '<div class="two" style="margin-top:12px">' +
+      '<label class="field"><span>Luyện đề PE mỗi ngày (phút)</span><input type="number" name="peMin" min="30" max="240" step="15" value="' + (s.examPrep && s.examPrep.peMin || 120) + '"></label>' +
+      '<label class="field"><span>Học bài FE (2 ngày trước thi, phút)</span><input type="number" name="feStudyMin" min="30" max="240" step="15" value="' + (s.examPrep && s.examPrep.feStudyMin || 120) + '"></label>' +
+      '</div></section>' +
       '<section><h3>Ngày đi học</h3>' +
       '<label class="field"><span>Bắt đầu lịch từ ngày</span><input type="date" name="startDate" value="' + esc(s.startDate) + '"></label>' +
       '<div class="field"><span>Ngày đi học ở trường (ngày không tick là ngày nghỉ)</span><div class="chips">' + days + '</div></div>' +
@@ -511,6 +525,11 @@
     num('videoBreakMin', 5, 45);
     next.alternateVideos = fd.get('alternateVideos') === 'on';
     next.revisionMode = fd.get('revisionQuota') === 'on' ? 'quota' : 'fit';
+    next.examPrep = Object.assign({}, S.DEFAULTS.examPrep, next.examPrep);
+    ['peMin', 'feStudyMin'].forEach(k => {
+      const v = Number(fd.get(k));
+      if (Number.isFinite(v) && v >= 30 && v <= 240) next.examPrep[k] = Math.round(v);
+    });
     next.exams = (next.exams || []).map((ex, i) => {
       const parts = [];
       if (fd.get('exam-pe-' + i) === 'on') parts.push('PE');
@@ -555,7 +574,7 @@
 
   // ---------- backup ----------
   function exportBackup() {
-    const data = { app: 'StudyFlow', exportedAt: new Date().toISOString(), settings, done };
+    const data = { app: 'StudyFlow', exportedAt: new Date().toISOString(), settings, done, goals };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -568,10 +587,21 @@
     reader.onload = () => {
       try {
         const data = JSON.parse(reader.result);
-        if (data.app !== 'StudyFlow' || !data.settings) throw new Error('not a StudyFlow backup');
+        if (data.app !== 'StudyFlow') throw new Error('not a StudyFlow file');
+        // A study plan file only adds goals; it never touches settings or progress.
+        if (data.kind === 'goals' && data.goals && typeof data.goals === 'object') {
+          const days = Object.keys(data.goals);
+          days.forEach(day => { goals[day] = Object.assign({}, goals[day], data.goals[day]); });
+          save(KEYS.goals, goals);
+          renderAll();
+          showToast('Đã nạp kế hoạch học', days.length + ' ngày có mục tiêu.');
+          return;
+        }
+        if (!data.settings) throw new Error('not a StudyFlow backup');
         if (!confirm('Thay toàn bộ cài đặt và tiến độ hiện tại bằng bản sao lưu này?')) return;
         done = data.done && typeof data.done === 'object' ? data.done : {};
         save(KEYS.done, done);
+        if (data.goals && typeof data.goals === 'object') { goals = data.goals; save(KEYS.goals, goals); }
         applySettings(data.settings);
         rerenderForm();
         showToast('Đã khôi phục', 'Cài đặt và tiến độ đã được nạp lại.');

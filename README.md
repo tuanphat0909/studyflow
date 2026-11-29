@@ -19,6 +19,7 @@ when every session starts, even while the window is closed to the tray.
 - **Recovery day**: the weekly day off has its own template (later wake-up, weekly consolidation, early night) so Monday starts rested.
 - **Reminders**: native Windows notifications before and at the start of each block, running from the system tray.
 - **Starts with Windows**, toggleable in Settings.
+- **Daily goals**: import a study-plan file (`{"app":"StudyFlow","kind":"goals","goals":{"YYYY-MM-DD":{"subjectId":"goal"}}}`) and each session shows what to cover that day.
 - **Progress tracking** per subject per week, plus JSON backup and restore.
 - **Sleep warning** when the configured schedule leaves less than 7 hours of sleep.
 

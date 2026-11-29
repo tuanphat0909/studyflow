@@ -233,11 +233,13 @@ test('exam day: exam block at its time, no videos, light study only in the eveni
   assert.ok(studies.length > 0 && studies.every(b => b.start >= 19 * 60), 'study only in the evening');
 });
 
-test('an early exam moves the wake-up time and the night before still gives 7h', () => {
+test('an early exam moves the wake-up time and the night before keeps at least 6.5h', () => {
+  // Deliberate trade-off: the user wants a full hour per revision subject even on the eve
+  // of an exam, which costs a few minutes of sleep (6h55 before a 07:30 exam).
   const s = settings({ exams: EXAMS });
   const sunday13 = new Date(2026, 11, 13);
   assert.equal(S.fmt(S.wakeOn(sunday13, s)), '06:30');
-  assert.ok(S.sleepAfter(S.addDays(sunday13, -1), s) >= 7 * 60);
+  assert.ok(S.sleepAfter(S.addDays(sunday13, -1), s) >= 6.5 * 60);
 });
 
 test('video courses resume after the exam and prep ends on exam day', () => {
@@ -255,12 +257,20 @@ test('exam days keep blocks sorted and non-overlapping', () => {
   }
 });
 
-test('exam-prep evenings stay short so the nights before exams keep 7h', () => {
+test('exam-prep days still give every revision subject a full hour', () => {
   const days = examDays();
   for (const i of [0, 1, 2, 3, 4, 5, 11, 12]) {
-    const sleep = days[i].blocks.find(b => b.type === 'sleep');
-    assert.equal(S.fmt(sleep.start), '23:30', `${days[i].key} runs late`);
+    const revision = days[i].blocks.filter(b => b.type === 'study' && !b.continuous);
+    assert.deepEqual(revision.map(b => b.end - b.start), [60, 60, 60], days[i].key);
   }
+});
+
+test('a 1-hour PE practice ends the evening at 23:35', () => {
+  const s = settings({ exams: EXAMS, examPrep: Object.assign({}, S.DEFAULTS.examPrep, { peMin: 60 }) });
+  const monday = S.buildWeek(MONDAY, s)[0];
+  const pe = monday.blocks.find(b => b.prep);
+  assert.equal(pe.end - pe.start, 60);
+  assert.equal(S.fmt(monday.blocks.find(b => b.type === 'sleep').start), '23:35');
 });
 
 test('ordinary days between the two exams go back to full-hour revision', () => {

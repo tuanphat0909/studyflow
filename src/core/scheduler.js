@@ -55,10 +55,10 @@
     // School days take ONE video course, rotating day by day; rest days take all of them.
     alternateVideos: true,
     /*
-     * 'quota': on ordinary school days (no exam prep) every revision subject gets one
-     *          full session of its quotaMin, and the evening runs as late as that needs.
+     * 'quota': on school days every revision subject gets one full session of its
+     *          quotaMin (exam-prep days included), and the evening runs as late as needed.
      * 'fit':   everything is squeezed into eveningStart..eveningEnd.
-     * Exam-prep and exam days always use 'fit', so the nights before exams stay full length.
+     * Exam days themselves always use the light rest-day evening.
      */
     revisionMode: 'quota',
     restDay: { wake: '08:00', bed: '23:30', segments: REST_DAY_TEMPLATE },
@@ -273,7 +273,7 @@
     return subs.length ? Math.round(subs.reduce((a, x) => a + Number(x.quotaMin), 0) / subs.length) : 0;
   }
   function extendsEvening(date, s) {
-    return s.revisionMode !== 'fit' && isSchoolDay(date, s) && !examsOn(date, s).length && !prepFor(date, s).length;
+    return s.revisionMode !== 'fit' && isSchoolDay(date, s) && !examsOn(date, s).length;
   }
   /*
    * When the evening of `date` ends. In 'quota' mode on an ordinary school day it is
@@ -282,7 +282,8 @@
    */
   function schoolEveningEnd(date, s) {
     if (!extendsEvening(date, s)) return eveningEndAbs(s);
-    const videos = videosFor(date, s);
+    const prep = prepFor(date, s);
+    const videos = prep.length ? prep : videosFor(date, s);
     const n = revisionSubjects(s).length;
     const items = videos.length + n;
     let end = toMin(s.eveningStart);
