@@ -21,6 +21,7 @@
       </div>
       <div class="top-actions">
         <button id="btn-notify" class="btn ghost" type="button" hidden>Bật thông báo</button>
+        <button id="btn-plan" class="btn ghost" type="button" title="Tạo kế hoạch học từ tài liệu">Lập kế hoạch</button>
         <button id="btn-settings" class="btn" type="button">Cài đặt</button>
       </div>
     </header>
@@ -76,10 +77,20 @@
     </div>
   </dialog>
 
+  <dialog id="plan-dialog" class="dialog wide">
+    <div class="dialog-head">
+      <h2>Lập kế hoạch từ tài liệu</h2>
+      <button id="plan-close" class="icon-btn" type="button" aria-label="Đóng">×</button>
+    </div>
+    <div id="plan-body" class="settings-form"></div>
+  </dialog>
+
   <div id="toasts" class="toasts" aria-live="assertive"></div>
 
   <script src="../core/scheduler.js"></script>
   <script src="../core/planner.js"></script>
+  <script src="../core/outline.js"></script>
   <script src="app.js"></script>
+  <script src="plan-wizard.js"></script>
 </body>
 </html>

@@ -3,10 +3,35 @@
  * and the "start with Windows" setting. All planning logic stays in the renderer
  * (src/core/scheduler.js) so the app also runs in a plain browser for development.
  */
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, shell, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, shell, dialog, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { listPacks } = require('./packs');
+const { readMaterial } = require('./materials');
+const AI = require('./ai');
+const Outline = require('../core/outline');
+
+// Files the user picked in a dialog this session: the page may only ask to read these.
+const pickedFiles = new Set();
+async function readPicked(paths) {
+  const list = (Array.isArray(paths) ? paths : []).filter(p => pickedFiles.has(p));
+  const materials = [];
+  const errors = [];
+  for (const p of list) {
+    try { materials.push(await readMaterial(p)); } catch (e) { errors.push(path.basename(p) + ': ' + e.message); }
+  }
+  return { materials, errors };
+}
+function aiClient() {
+  const key = AI.loadKey(safeStorage, app.getPath('userData'));
+  if (!key) throw new Error('Chưa có API key. Thêm key trong Cài đặt → AI.');
+  const Anthropic = require('@anthropic-ai/sdk');
+  return new (Anthropic.default || Anthropic)({ apiKey: key });
+}
+async function withAi(job) {
+  const Anthropic = require('@anthropic-ai/sdk');
+  try { return { ok: true, value: await job(aiClient()) }; } catch (e) { return { ok: false, error: AI.friendlyError(e, Anthropic.default || Anthropic) }; }
+}
 
 const APP_ID = 'com.tuanphat.studyflow';
 const ASSETS = path.join(__dirname, '..', '..', 'assets');
@@ -192,6 +217,51 @@ function registerIpc() {
   });
   ipcMain.on('practice:open', (_e, p) => { if (p && typeof p.subjectId === 'string') openPractice(p.subjectId, p.tag); });
   ipcMain.handle('external:open', (_e, subjectId) => openExternal(String(subjectId)));
+
+  // ----- materials -> units (offline) -----
+  ipcMain.handle('materials:pick', async () => {
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Chọn tài liệu môn học',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Tài liệu', extensions: ['pdf', 'docx', 'pptx', 'txt', 'md'] }],
+    });
+    if (result.canceled) return [];
+    result.filePaths.forEach(p => pickedFiles.add(p));
+    return result.filePaths.map(p => ({ path: p, name: path.basename(p) }));
+  });
+  ipcMain.handle('materials:outline', async (_e, paths) => {
+    const { materials, errors } = await readPicked(paths);
+    const r = Outline.unitsFromDocuments(materials);
+    return { units: r.units, methods: r.methods, errors };
+  });
+
+  // ----- AI (user's own key, encrypted at rest) -----
+  ipcMain.handle('ai:status', () => ({
+    available: safeStorage.isEncryptionAvailable(),
+    hasKey: Boolean(AI.loadKey(safeStorage, app.getPath('userData'))),
+    model: AI.MODEL,
+  }));
+  ipcMain.handle('ai:set-key', (_e, key) => {
+    try { AI.saveKey(safeStorage, app.getPath('userData'), key); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
+  });
+  ipcMain.handle('ai:clear-key', () => { AI.clearKey(app.getPath('userData')); return { ok: true }; });
+  ipcMain.handle('ai:units', async (_e, p) => {
+    const { materials, errors } = await readPicked(p && p.paths);
+    if (!materials.length) return { ok: false, error: errors[0] || 'Chưa chọn tài liệu.' };
+    return withAi(client => AI.analyzeUnits(client, materials, String(p.subjectName || '')));
+  });
+  ipcMain.handle('ai:pack', async (_e, p) => {
+    const { materials, errors } = await readPicked(p && p.paths);
+    if (!materials.length) return { ok: false, error: errors[0] || 'Chưa chọn tài liệu.' };
+    const subject = { id: String(p.subjectId || 'subject').replace(/[^a-z0-9_-]/gi, ''), name: String(p.subjectName || '') };
+    return withAi(async client => {
+      const pack = await AI.generatePack(client, materials, subject);
+      fs.mkdirSync(packsDir(), { recursive: true });
+      const file = path.join(packsDir(), pack.id + '.json');
+      fs.writeFileSync(file, JSON.stringify(pack, null, 1));
+      return { file, cards: pack.cards.length, problems: pack.problems.length };
+    });
+  });
   ipcMain.on('notify', (_event, payload) => {
     if (!payload || typeof payload.title !== 'string') return;
     notify(payload.title.slice(0, 120), String(payload.body || '').slice(0, 300));

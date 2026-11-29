@@ -15,4 +15,11 @@ contextBridge.exposeInMainWorld('studyflow', {
   openPacksDir: () => ipcRenderer.invoke('packs:open-dir'),
   openPractice: (subjectId, tag) => ipcRenderer.send('practice:open', { subjectId, tag }),
   openExternal: subjectId => ipcRenderer.invoke('external:open', subjectId),
+  pickMaterials: () => ipcRenderer.invoke('materials:pick'),
+  outlineMaterials: paths => ipcRenderer.invoke('materials:outline', paths),
+  aiStatus: () => ipcRenderer.invoke('ai:status'),
+  aiSetKey: key => ipcRenderer.invoke('ai:set-key', key),
+  aiClearKey: () => ipcRenderer.invoke('ai:clear-key'),
+  aiUnits: (paths, subjectName) => ipcRenderer.invoke('ai:units', { paths, subjectName }),
+  aiPack: (paths, subjectId, subjectName) => ipcRenderer.invoke('ai:pack', { paths, subjectId, subjectName }),
 });

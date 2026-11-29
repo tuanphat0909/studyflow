@@ -64,6 +64,7 @@
   let fired = load(KEYS.fired, {});
   let goals = load(KEYS.goals, {}); // { 'YYYY-MM-DD': { subjectId: 'goal text' } }
   let packInfo = { dir: '', packs: [] };
+  let aiState = { hasKey: false, model: '' };
   let packSubjects = new Set();
 
   function goalFor(b) {
@@ -458,7 +459,16 @@
           ? packInfo.packs.map(p => esc(p.title) + ' · ' + p.cards.length + ' thẻ' + (p.problems.length ? ', ' + p.problems.length + ' bài tập' : '')).join('<br>')
           : 'Chưa có gói nào.') + '</p>' +
         '<div class="foot-group"><button type="button" class="btn ghost small" id="choose-packs">Đổi thư mục</button>' +
-        '<button type="button" class="btn ghost small" id="open-packs">Mở thư mục</button></div></section>'
+        '<button type="button" class="btn ghost small" id="open-packs">Mở thư mục</button></div></section>' +
+        '<section><h3>AI (tuỳ chọn)</h3>' +
+        '<p class="muted small">Khi có API key của Anthropic, StudyFlow dùng Claude (' + esc(aiState.model || '') + ') để đọc tài liệu, chia bài và tạo thẻ ôn tập. ' +
+        'Tài liệu bạn chọn sẽ được gửi tới Anthropic để xử lý; phí tính theo lượt dùng vào tài khoản của key. Key được mã hoá trên máy này.</p>' +
+        (aiState.hasKey
+          ? '<p class="small"><strong>Đã có key.</strong></p><div class="foot-group"><button type="button" class="btn ghost small" id="ai-clear">Xoá key</button></div>'
+          : '<div class="two"><label class="field"><span>API key (sk-ant-…)</span><input type="password" id="ai-key" autocomplete="off" spellcheck="false"></label>' +
+            '<div class="field"><span>&nbsp;</span><button type="button" class="btn small" id="ai-save">Lưu key</button></div></div>' +
+            '<p class="muted small">Lấy key tại console.anthropic.com → API Keys. Không có key, mọi tính năng khác vẫn dùng bình thường.</p>') +
+        '</section>'
       : '';
 
     const exams = (s.exams || []).map((ex, i) =>
@@ -576,12 +586,12 @@
   }
 
   async function openSettings() {
-    const autostart = bridge ? await bridge.getAutostart() : false;
-    $('settings-form').innerHTML = settingsFormHtml(autostart);
+    await rerenderForm();
     $('settings').showModal();
   }
   async function rerenderForm() {
     const autostart = bridge ? await bridge.getAutostart() : false;
+    if (bridge) aiState = await bridge.aiStatus();
     $('settings-form').innerHTML = settingsFormHtml(autostart);
   }
 
@@ -708,6 +718,12 @@
       if (!bridge) return;
       if (e.target.id === 'choose-packs') { await bridge.choosePacksDir(); await refreshPacks(); rerenderForm(); }
       if (e.target.id === 'open-packs') bridge.openPacksDir();
+      if (e.target.id === 'ai-save') {
+        const r = await bridge.aiSetKey($('ai-key').value);
+        showToast(r.ok ? 'Đã lưu API key' : 'Chưa lưu được key', r.ok ? 'Key đã được mã hoá trên máy này.' : r.error);
+        if (r.ok) rerenderForm();
+      }
+      if (e.target.id === 'ai-clear') { await bridge.aiClearKey(); rerenderForm(); }
     });
 
     $('timeline').addEventListener('change', e => {
@@ -743,6 +759,31 @@
       }
     }
   }
+
+  // Small surface for the plan wizard (plan-wizard.js), so it never touches app internals directly.
+  window.StudyFlowApp = {
+    settings: () => settings,
+    // Dates in [from, to) on which this subject has a study session in the calendar.
+    sessionDates(subjectId, fromKey, toKey) {
+      const out = [];
+      for (let d = S.parseDate(fromKey); S.dateKey(d) < toKey; d = S.addDays(d, 1)) {
+        const day = dayOf(d);
+        if (day.blocks.some(b => b.type === 'study' && !b.prep && b.subjectId === subjectId)) out.push(day.key);
+      }
+      return out;
+    },
+    // Replace this subject's goals in [fromKey, toKey) with the new plan; other subjects untouched.
+    applyGoals(subjectId, fromKey, toKey, newGoals) {
+      Object.keys(goals).forEach(d => {
+        if (d >= fromKey && d < toKey && goals[d]) delete goals[d][subjectId];
+      });
+      Object.keys(newGoals).forEach(d => { goals[d] = Object.assign({}, goals[d], { [subjectId]: newGoals[d] }); });
+      save(KEYS.goals, goals);
+      renderAll();
+    },
+    refreshPacks: () => refreshPacks(),
+    toast: (title, body) => showToast(title, body),
+  };
 
   async function refreshPacks() {
     if (!bridge) return;
