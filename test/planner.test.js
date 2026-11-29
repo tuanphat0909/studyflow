@@ -125,3 +125,23 @@ test('review days are balanced by size, not by unit count', () => {
   assert.ok(!review.some(t => t.includes('Ch4 Applications') && t.includes('Ch5 Integrals')), 'two big chapters crammed together');
   assert.ok(Math.max(...loads) <= 2 * (311 / review.length), 'unbalanced review: ' + loads.join('/'));
 });
+
+test('tagFromText finds the lesson or chapter a goal is about', () => {
+  assert.equal(P.tagFromText('Bài 7 · Thể て động từ 21–40'), 'Bài 7');
+  assert.equal(P.tagFromText('Học: Ch3 Derivatives (phần 2/5)'), 'Ch3');
+  assert.equal(P.tagFromText('Ch5 §4–5: tích phân suy rộng'), 'Ch5');
+  assert.equal(P.tagFromText('Đề thử bấm giờ toàn bộ nội dung'), '');
+});
+
+test('recall and review use short unit names, never cut mid-word', () => {
+  const units = [
+    { title: 'Bài 1 · Tên, nước, nghề (31 từ) + N1はN2です / ではありません / か', size: 37 },
+    { title: 'Bài 2 · Mua sắm (15 từ) + これ/それ/あれ, いくら', size: 24 },
+    { title: 'Bài 3 · Giờ giấc (18 từ) + ～時～分', size: 24 },
+  ];
+  const r = P.plan({ units, dates: dates('2026-12-01', 12), examDate: '2026-12-13' });
+  const texts = Object.values(r.goals);
+  assert.ok(texts.some(t => t.includes('Nhắc lại 10′: Bài 1 · Tên, nước, nghề (buổi trước)')), texts.join('\n'));
+  assert.ok(texts.some(t => /^Ôn lần 2.*Bài 1 · Tên, nước, nghề/.test(t)));
+  for (const t of texts.filter(x => !x.startsWith('Học: '))) assert.ok(!t.includes('…'), 'truncated: ' + t);
+});

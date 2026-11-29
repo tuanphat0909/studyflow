@@ -1,0 +1,42 @@
+.practice { max-width: 860px; }
+.modes { display: flex; gap: 6px; margin: 8px 0 16px; border-bottom: 1px solid var(--line); }
+.modes button {
+  border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600;
+  padding: 10px 14px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.modes button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.modes button[hidden] { display: none; }
+.chips .chip button {
+  font: inherit; font-size: 13px; font-weight: 600; padding: 5px 12px; border-radius: 99px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--text);
+}
+.chips .chip button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
+.stage { min-height: 360px; display: flex; flex-direction: column; gap: 16px; }
+.stage-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.stage .progress { margin-top: 0; }
+.flash { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 24px 8px; }
+.flash .front { font-size: 40px; font-weight: 700; line-height: 1.25; }
+.flash .front.long { font-size: 22px; font-weight: 600; }
+.flash .reading { font-size: 18px; color: var(--muted); }
+.flash .back { font-size: 22px; font-weight: 600; color: var(--accent); }
+.actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.actions .btn { min-width: 140px; padding: 12px 18px; font-size: 15px; }
+.btn.bad { background: #c2413a; color: #fff; }
+.options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.options button {
+  text-align: left; font: inherit; font-size: 15px; padding: 14px 16px; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
+}
+.options button:hover:not(:disabled) { border-color: var(--accent); }
+.options button.right { border-color: #1f9b74; background: color-mix(in srgb, #1f9b74 18%, var(--surface)); }
+.options button.wrong { border-color: #c2413a; background: color-mix(in srgb, #c2413a 18%, var(--surface)); }
+.problem .q { font-size: 18px; font-weight: 600; line-height: 1.5; }
+.problem .a, .problem .s { padding: 12px 14px; border-radius: 10px; background: var(--surface-2); }
+.problem .a strong { color: var(--accent); }
+.summary { text-align: center; padding: 30px 8px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.summary .big { font-size: 44px; font-weight: 700; }
+.speak { border: 0; background: var(--surface-2); color: var(--text); border-radius: 99px; padding: 6px 12px; cursor: pointer; font: inherit; font-size: 13px; }
+.keys { margin-top: 12px; text-align: center; }
+kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface); }
+@media (max-width: 560px) { .options { grid-template-columns: 1fr; } .flash .front { font-size: 30px; } }

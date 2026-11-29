@@ -10,4 +10,9 @@ contextBridge.exposeInMainWorld('studyflow', {
   getAutostart: () => ipcRenderer.invoke('autostart:get'),
   setAutostart: enabled => ipcRenderer.invoke('autostart:set', enabled),
   appInfo: () => ipcRenderer.invoke('app:info'),
+  listPacks: () => ipcRenderer.invoke('packs:list'),
+  choosePacksDir: () => ipcRenderer.invoke('packs:choose-dir'),
+  openPacksDir: () => ipcRenderer.invoke('packs:open-dir'),
+  openPractice: (subjectId, tag) => ipcRenderer.send('practice:open', { subjectId, tag }),
+  openExternal: subjectId => ipcRenderer.invoke('external:open', subjectId),
 });

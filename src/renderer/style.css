@@ -252,3 +252,9 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
   .exam-row { grid-template-columns: 1fr 40px 40px 32px; }
   .exam-row .mini:not(.toggle) { grid-column: 1 / -1; }
 }
+.practice-btn {
+  margin-left: 10px; vertical-align: 2px; font: inherit; font-size: 12px; font-weight: 600;
+  padding: 2px 10px; border-radius: 99px; cursor: pointer;
+  border: 1px solid var(--c); color: var(--text); background: color-mix(in srgb, var(--c) 14%, transparent);
+}
+.practice-btn:hover { background: color-mix(in srgb, var(--c) 28%, transparent); }

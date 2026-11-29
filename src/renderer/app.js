@@ -63,6 +63,8 @@
   let done = load(KEYS.done, {});
   let fired = load(KEYS.fired, {});
   let goals = load(KEYS.goals, {}); // { 'YYYY-MM-DD': { subjectId: 'goal text' } }
+  let packInfo = { dir: '', packs: [] };
+  let packSubjects = new Set();
 
   function goalFor(b) {
     if (b.type !== 'study' || !b.subjectId) return '';
@@ -350,10 +352,14 @@
       const check = b.type === 'study'
         ? '<label class="check" title="Đánh dấu đã học xong"><input type="checkbox" data-id="' + esc(b.id) + '"' + (done[b.id] ? ' checked' : '') + '><span></span></label>'
         : '';
+      // A session whose subject has a study pack gets a one-click way into practice on that lesson.
+      const practice = b.type === 'study' && !b.prep && packSubjects.has(b.subjectId)
+        ? '<button type="button" class="practice-btn" data-practice="' + esc(b.subjectId) + '" data-tag="' + esc(window.Planner.tagFromText(goalFor(b))) + '">Ôn tập</button>'
+        : '';
       return '<li class="' + cls.join(' ') + '" style="--c:' + blockColor(b) + '">' +
         '<time>' + S.fmt(b.start) + '<span>' + S.fmt(b.end) + '</span></time>' +
         '<i class="bar"></i>' +
-        '<div class="body"><strong>' + esc(blockTitle(b)) + '</strong>' +
+        '<div class="body"><strong>' + esc(blockTitle(b)) + practice + '</strong>' +
         '<span>' + durationLabel(b.end - b.start) + (blockHint(b) ? ' · ' + esc(blockHint(b)) : '') + '</span></div>' +
         check + '</li>';
     }).join('');
@@ -445,7 +451,14 @@
     const system = bridge
       ? '<section><h3>Hệ thống</h3><label class="switch"><input type="checkbox" id="autostart"' + (autostart ? ' checked' : '') +
         '><span>Tự mở StudyFlow khi bật máy</span></label>' +
-        '<p class="muted small">Bấm × chỉ ẩn app xuống khay hệ thống để vẫn nhắc giờ. Thoát hẳn: chuột phải icon dưới khay.</p></section>'
+        '<p class="muted small">Bấm × chỉ ẩn app xuống khay hệ thống để vẫn nhắc giờ. Thoát hẳn: chuột phải icon dưới khay.</p></section>' +
+        '<section><h3>Gói ôn tập</h3>' +
+        '<p class="muted small">Thư mục chứa các gói ôn tập (.json) của bạn: ' + esc(packInfo.dir || '') + '</p>' +
+        '<p class="small">' + (packInfo.packs.length
+          ? packInfo.packs.map(p => esc(p.title) + ' · ' + p.cards.length + ' thẻ' + (p.problems.length ? ', ' + p.problems.length + ' bài tập' : '')).join('<br>')
+          : 'Chưa có gói nào.') + '</p>' +
+        '<div class="foot-group"><button type="button" class="btn ghost small" id="choose-packs">Đổi thư mục</button>' +
+        '<button type="button" class="btn ghost small" id="open-packs">Mở thư mục</button></div></section>'
       : '';
 
     const exams = (s.exams || []).map((ex, i) =>
@@ -687,6 +700,16 @@
     $('next-week').addEventListener('click', () => { selected = S.addDays(selected, 7); renderAll(); });
     $('go-today').addEventListener('click', () => { selected = clampToStart(S.midnight(new Date())); renderAll(); });
 
+    $('timeline').addEventListener('click', e => {
+      const btn = e.target.closest('[data-practice]');
+      if (btn && bridge) bridge.openPractice(btn.dataset.practice, btn.dataset.tag);
+    });
+    $('settings-form').addEventListener('click', async e => {
+      if (!bridge) return;
+      if (e.target.id === 'choose-packs') { await bridge.choosePacksDir(); await refreshPacks(); rerenderForm(); }
+      if (e.target.id === 'open-packs') bridge.openPacksDir();
+    });
+
     $('timeline').addEventListener('change', e => {
       const id = e.target.dataset.id;
       if (!id) return;
@@ -721,8 +744,19 @@
     }
   }
 
+  async function refreshPacks() {
+    if (!bridge) return;
+    try {
+      packInfo = await bridge.listPacks();
+      packSubjects = new Set(packInfo.packs.map(p => p.subjectId));
+      renderTimeline();
+    } catch (e) { /* packs are optional */ }
+  }
+
   bindEvents();
   renderAll();
+  refreshPacks();
+  window.addEventListener('focus', refreshPacks); // a pack added in Explorer shows up when you come back
   if (bridge) bridge.appInfo().then(info => { $('app-version').textContent = 'StudyFlow v' + info.version; });
   else $('app-version').textContent = 'StudyFlow (chế độ trình duyệt)';
   tick();

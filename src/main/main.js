@@ -3,9 +3,10 @@
  * and the "start with Windows" setting. All planning logic stays in the renderer
  * (src/core/scheduler.js) so the app also runs in a plain browser for development.
  */
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, shell, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { listPacks } = require('./packs');
 
 const APP_ID = 'com.tuanphat.studyflow';
 const ASSETS = path.join(__dirname, '..', '..', 'assets');
@@ -127,8 +128,70 @@ function markAskedAutostart() {
   try { fs.writeFileSync(flagFile(), new Date().toISOString()); } catch (e) { /* not critical */ }
 }
 
+// ---------- app config (main-process only: paths the page must not choose freely) ----------
+const configFile = () => path.join(app.getPath('userData'), 'config.json');
+function readConfig() {
+  try { return JSON.parse(fs.readFileSync(configFile(), 'utf8')); } catch (e) { return {}; }
+}
+function writeConfig(patch) {
+  const next = Object.assign(readConfig(), patch);
+  fs.writeFileSync(configFile(), JSON.stringify(next, null, 2));
+  return next;
+}
+function packsDir() {
+  return readConfig().packsDir || path.join(app.getPath('userData'), 'packs');
+}
+
+// ---------- study windows ----------
+const practiceWindows = new Map();
+function openPractice(subjectId, tag) {
+  const key = String(subjectId);
+  const existing = practiceWindows.get(key);
+  const query = { subject: key, tag: tag ? String(tag) : '' };
+  if (existing && !existing.isDestroyed()) {
+    existing.loadFile(path.join(__dirname, '..', 'renderer', 'practice.html'), { query });
+    existing.show();
+    existing.focus();
+    return;
+  }
+  const w = new BrowserWindow({
+    width: 980, height: 820, minWidth: 420, minHeight: 520, title: 'StudyFlow · Ôn tập',
+    icon: path.join(ASSETS, 'icon.png'), backgroundColor: '#141513',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  w.loadFile(path.join(__dirname, '..', 'renderer', 'practice.html'), { query });
+  w.on('closed', () => practiceWindows.delete(key));
+  practiceWindows.set(key, w);
+}
+
+// An external study app (e.g. Hanaso) runs in its own window with no access to StudyFlow's bridge.
+function openExternal(subjectId) {
+  const pack = listPacks(packsDir()).find(p => p.subjectId === subjectId && p.external);
+  if (!pack) return false;
+  const w = new BrowserWindow({
+    width: 1200, height: 860, title: pack.external.title, icon: path.join(ASSETS, 'icon.png'),
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  w.loadFile(pack.external.path);
+  w.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  return true;
+}
+
 // ---------- IPC (the only things the renderer is allowed to ask for) ----------
 function registerIpc() {
+  ipcMain.handle('packs:list', () => ({ dir: packsDir(), packs: listPacks(packsDir()) }));
+  ipcMain.handle('packs:choose-dir', async () => {
+    const result = await dialog.showOpenDialog(win, { title: 'Chọn thư mục gói ôn tập', properties: ['openDirectory'] });
+    if (result.canceled || !result.filePaths[0]) return { dir: packsDir() };
+    writeConfig({ packsDir: result.filePaths[0] });
+    return { dir: packsDir() };
+  });
+  ipcMain.handle('packs:open-dir', () => {
+    fs.mkdirSync(packsDir(), { recursive: true });
+    return shell.openPath(packsDir());
+  });
+  ipcMain.on('practice:open', (_e, p) => { if (p && typeof p.subjectId === 'string') openPractice(p.subjectId, p.tag); });
+  ipcMain.handle('external:open', (_e, subjectId) => openExternal(String(subjectId)));
   ipcMain.on('notify', (_event, payload) => {
     if (!payload || typeof payload.title !== 'string') return;
     notify(payload.title.slice(0, 120), String(payload.body || '').slice(0, 300));
