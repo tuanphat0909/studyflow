@@ -13,7 +13,9 @@ when every session starts, even while the window is closed to the tray.
 - **Unsplittable sessions** for video courses: a 2-hour lesson is never cut in half.
 - **Alternating courses**: school days take one video course, rotating day by day; the rest day takes all of them.
 - **Ratio-based revision**: the remaining time is shared between school subjects by weight, balanced across the week.
+- **Exam prep plans**: enter an exam (PE and/or FE, date, time) and StudyFlow schedules daily timed PE practice, an FE study day and a light review on the eve, in place of the video course; exam-prep nights end on time.
 - **Exam awareness**: a subject with an exam within 14 days automatically gets more time.
+- **Full-hour revision** on ordinary days: each subject gets its whole daily quota and the evening extends to fit (switchable to "fit inside the evening").
 - **Recovery day**: the weekly day off has its own template (later wake-up, weekly consolidation, early night) so Monday starts rested.
 - **Reminders**: native Windows notifications before and at the start of each block, running from the system tray.
 - **Starts with Windows**, toggleable in Settings.

@@ -70,16 +70,21 @@ test('turning alternation off puts both videos on school days again', () => {
   assert.equal(monday.blocks.filter(b => b.continuous).length, 2);
 });
 
-test('school-day evening starts at 19:00 and ends by 23:30', () => {
+test('ordinary school day: video 19:00-21:00, then one full hour per revision subject', () => {
   const monday = week()[0];
   const video = monday.blocks.find(b => b.continuous);
   assert.equal(S.fmt(video.start), '19:00');
+  const revision = monday.blocks.filter(b => b.type === 'study' && !b.continuous);
+  assert.deepEqual(revision.map(b => b.end - b.start), [60, 60, 60]);
   const sleep = monday.blocks.find(b => b.type === 'sleep');
-  assert.equal(S.fmt(sleep.start), '23:30');
+  assert.equal(S.fmt(sleep.start), '00:35'); // the evening grows to fit, by the user's choice
 });
 
-test('every night of the week gives at least 7 hours of sleep', () => {
-  assert.ok(S.shortestSleep(settings()) >= 7 * 60, `shortest night is ${S.shortestSleep(settings())} min`);
+test("'fit' mode keeps everything inside eveningEnd and gives 7h every night", () => {
+  const s = settings({ revisionMode: 'fit' });
+  const sleep = S.buildWeek(MONDAY, s)[0].blocks.find(b => b.type === 'sleep');
+  assert.equal(S.fmt(sleep.start), '23:30');
+  assert.ok(S.shortestSleep(s) >= 7 * 60, `shortest night is ${S.shortestSleep(s)} min`);
 });
 
 test('school subjects stay balanced over a week (within one session)', () => {
@@ -120,7 +125,7 @@ test('Saturday night sleep ends at the Sunday wake time, not the school wake tim
   const saturday = week()[5];
   const sleep = saturday.blocks.find(b => b.type === 'sleep');
   assert.equal(S.fmt(sleep.end), '08:00');
-  assert.equal(S.sleepAfter(SATURDAY, settings()), 8 * 60 + 30);
+  assert.equal(sleep.end - sleep.start, S.sleepAfter(SATURDAY, settings()));
 });
 
 test('Sunday is a recovery day: in bed by 23:30 with 7h before Monday school', () => {
@@ -158,7 +163,7 @@ test('an upcoming exam gives that subject more time', () => {
 });
 
 test('a video course that does not fit is reported, not silently cut', () => {
-  const s = settings({ eveningEnd: '21:00', alternateVideos: false }); // 2h evening: room for one of two videos
+  const s = settings({ eveningEnd: '21:00', alternateVideos: false, revisionMode: 'fit' }); // 2h evening: room for one of two videos
   const monday = S.buildWeek(MONDAY, s)[0];
   assert.deepEqual(monday.unplaced, ['Backend']);
 });
@@ -186,4 +191,80 @@ test('time helpers handle past-midnight values', () => {
   assert.equal(S.fmt(1560), '02:00');
   assert.equal(S.toMin('07:30'), 450);
   assert.equal(S.dateKey(S.startOfWeek(SUNDAY)), '2026-11-30');
+});
+
+// ---------- exams ----------
+const EXAMS = [
+  { id: 'wed', name: 'WED201c', parts: ['PE', 'FE'], date: '2026-12-06', start: '09:00', end: '12:12' },
+  { id: 'wdu', name: 'WDU203c', parts: ['FE'], date: '2026-12-13', start: '07:30', end: '08:50' },
+];
+function examDays() {
+  const s = settings({ exams: EXAMS });
+  return [...S.buildWeek(MONDAY, s), ...S.buildWeek(S.addDays(MONDAY, 7), s)];
+}
+function prepTitles(day) { return day.blocks.filter(b => b.prep).map(b => b.title); }
+
+test('PE practice replaces the video course until FE prep takes over', () => {
+  const days = examDays();
+  for (const day of days.slice(0, 4)) {
+    assert.deepEqual(prepTitles(day), ['WED201c · Luyện đề PE'], day.key);
+    assert.equal(day.blocks.filter(b => b.continuous && !b.prep).length, 0, `${day.key} still has a video`);
+  }
+});
+
+test('FE: study two days before, light review (plus a short PE run) the day before', () => {
+  const days = examDays();
+  assert.deepEqual(prepTitles(days[4]), ['WED201c · Học bài FE']);
+  assert.deepEqual(prepTitles(days[5]), ['WED201c · Ôn nhẹ FE', 'WED201c · Làm nhanh 1 đề PE']);
+  assert.deepEqual(prepTitles(days[11]), ['WDU203c · Học bài FE']);
+  assert.deepEqual(prepTitles(days[12]), ['WDU203c · Ôn nhẹ FE']);
+  const light = days[5].blocks.find(b => b.title === 'WED201c · Ôn nhẹ FE');
+  assert.equal(light.end - light.start, 60);
+});
+
+test('exam day: exam block at its time, no videos, light study only in the evening', () => {
+  const day = examDays()[6];
+  const exam = day.blocks.find(b => b.type === 'exam');
+  assert.equal(exam.label, 'Thi PE + FE WED201c');
+  assert.equal(S.fmt(exam.start), '09:00');
+  assert.equal(S.fmt(exam.end), '12:12');
+  assert.equal(day.blocks.filter(b => b.continuous).length, 0);
+  const studies = day.blocks.filter(b => b.type === 'study');
+  assert.ok(studies.length > 0 && studies.every(b => b.start >= 19 * 60), 'study only in the evening');
+});
+
+test('an early exam moves the wake-up time and the night before still gives 7h', () => {
+  const s = settings({ exams: EXAMS });
+  const sunday13 = new Date(2026, 11, 13);
+  assert.equal(S.fmt(S.wakeOn(sunday13, s)), '06:30');
+  assert.ok(S.sleepAfter(S.addDays(sunday13, -1), s) >= 7 * 60);
+});
+
+test('video courses resume after the exam and prep ends on exam day', () => {
+  const days = examDays();
+  assert.equal(days[7].blocks.filter(b => b.continuous && !b.prep).length, 1);
+  assert.deepEqual(prepTitles(days[6]), []);
+  assert.deepEqual(prepTitles(days[13]), []);
+});
+
+test('exam days keep blocks sorted and non-overlapping', () => {
+  for (const day of examDays()) {
+    for (let i = 1; i < day.blocks.length; i++) {
+      assert.ok(day.blocks[i].start >= day.blocks[i - 1].end, `${day.key} overlap at ${S.fmt(day.blocks[i].start)}`);
+    }
+  }
+});
+
+test('exam-prep evenings stay short so the nights before exams keep 7h', () => {
+  const days = examDays();
+  for (const i of [0, 1, 2, 3, 4, 5, 11, 12]) {
+    const sleep = days[i].blocks.find(b => b.type === 'sleep');
+    assert.equal(S.fmt(sleep.start), '23:30', `${days[i].key} runs late`);
+  }
+});
+
+test('ordinary days between the two exams go back to full-hour revision', () => {
+  const day = examDays()[7]; // Monday 7/12
+  const revision = day.blocks.filter(b => b.type === 'study' && !b.continuous);
+  assert.deepEqual(revision.map(b => b.end - b.start), [60, 60, 60]);
 });

@@ -14,6 +14,7 @@
   --c-break: #9fcbb9;
   --c-sleep: #5f6390;
   --c-review: #d08a3a;
+  --c-exam: #c2413a;
   --radius: 14px;
   --shadow: 0 1px 2px rgba(20, 20, 10, .04), 0 6px 24px rgba(20, 20, 10, .05);
   color-scheme: light;
@@ -35,6 +36,7 @@
     --c-break: #3f7a65;
     --c-sleep: #8186c0;
     --c-review: #e0a25a;
+    --c-exam: #e5675f;
     --shadow: none;
     color-scheme: dark;
   }
@@ -235,3 +237,18 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .switch { display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; margin-bottom: 6px; }
 .switch input { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
 .settings-form section > p.muted { margin-bottom: 10px; }
+.row.type-exam .body strong { font-weight: 700; color: var(--c-exam); }
+.day-pill { position: relative; }
+.day-pill.exam-day::after {
+  content: ""; position: absolute; top: 8px; right: 8px; width: 8px; height: 8px;
+  border-radius: 50%; background: var(--c-exam);
+}
+.exam-row { display: grid; grid-template-columns: 1fr 40px 40px 140px 112px 112px 32px; gap: 8px; align-items: center; margin-bottom: 8px; }
+.exam-row input[type="text"], .exam-row input[type="date"], .exam-row input[type="time"] {
+  width: 100%; font: inherit; font-size: 14px; color: var(--text); background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px;
+}
+@media (max-width: 640px) {
+  .exam-row { grid-template-columns: 1fr 40px 40px 32px; }
+  .exam-row .mini:not(.toggle) { grid-column: 1 / -1; }
+}

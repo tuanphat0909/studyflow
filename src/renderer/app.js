@@ -83,7 +83,9 @@
 
   // ---------- block presentation ----------
   function blockTitle(b) {
+    if (b.title) return b.title;
     switch (b.type) {
+      case 'exam': return b.label;
       case 'study': return (subjectOf(b.subjectId) || {}).name || 'Tự học';
       case 'break': return b.long ? 'Nghỉ dài' : 'Nghỉ ngắn';
       case 'school': return 'Học ở trường';
@@ -95,7 +97,9 @@
   }
   function blockHint(b) {
     switch (b.type) {
+      case 'exam': return 'Mang thẻ sinh viên, có mặt sớm 15 phút';
       case 'study': {
+        if (b.prep) return 'Ôn thi · ' + b.hint;
         const parts = [(subjectOf(b.subjectId) || {}).note];
         if (b.continuous) parts.push('học liền, không tách');
         if (b.hint) parts.push(b.hint);
@@ -109,6 +113,7 @@
     }
   }
   function blockColor(b) {
+    if (b.prep) return 'var(--c-exam)';
     if (b.type === 'study') return (subjectOf(b.subjectId) || {}).color || 'var(--accent)';
     return 'var(--c-' + b.type + ')';
   }
@@ -193,11 +198,12 @@
   }
 
   function checkReminders(now) {
-    const lead = settings.remindBeforeMin * 60000;
     for (const { b, s } of timeline(now)) {
       const preId = 'pre:' + b.id;
       const goId = 'go:' + b.id;
-      const announcesAhead = b.type === 'study' || b.type === 'school' || b.type === 'sleep';
+      const announcesAhead = b.type === 'study' || b.type === 'school' || b.type === 'sleep' || b.type === 'exam';
+      // An exam needs travel time, so its heads-up comes an hour early.
+      const lead = (b.type === 'exam' ? Math.max(60, settings.remindBeforeMin) : settings.remindBeforeMin) * 60000;
 
       if (announcesAhead && now >= s - lead && now < s && !fired[preId]) {
         markFired(preId);
@@ -211,6 +217,7 @@
         else if (b.type === 'sleep') notify('Hết giờ, đi ngủ thôi', blockHint(b));
         else if (b.type === 'school') notify('Đến giờ học ở trường', blockHint(b));
         else if (b.type === 'review') notify(blockTitle(b), blockHint(b));
+        else if (b.type === 'exam') notify('Bắt đầu: ' + blockTitle(b), 'Bình tĩnh, đọc kỹ đề. Chúc thi tốt!');
       }
     }
   }
@@ -297,6 +304,7 @@
       if (d.key === todayKey) cls.push('today');
       if (d.beforeStart) cls.push('inactive');
       if (!d.isSchool) cls.push('rest-day');
+      if (d.blocks.some(b => b.type === 'exam')) cls.push('exam-day');
       return '<button class="' + cls.join(' ') + '" data-date="' + d.key + '">' +
         '<span class="dow">' + WEEKDAY_SHORT[d.date.getDay()] + '</span>' +
         '<span class="dom">' + d.date.getDate() + '</span>' +
@@ -317,7 +325,8 @@
 
     const studies = day.blocks.filter(b => b.type === 'study');
     const doneCount = studies.filter(b => done[b.id]).length;
-    $('day-summary').textContent = (day.isSchool ? 'Ngày đi học' : 'Ngày nghỉ · phục hồi') + ' · học ' + durationLabel(studyMinutes(day)) +
+    const kind = day.blocks.some(b => b.type === 'exam') ? 'Ngày thi' : day.isSchool ? 'Ngày đi học' : 'Ngày nghỉ · phục hồi';
+    $('day-summary').textContent = kind + ' · học ' + durationLabel(studyMinutes(day)) +
       ' · xong ' + doneCount + '/' + studies.length +
       (day.unplaced.length ? ' · Không đủ chỗ cho: ' + day.unplaced.join(', ') : '');
 
@@ -344,7 +353,26 @@
     const days = weekOf(selected).filter(d => !d.beforeStart);
     let plannedAll = 0;
     let doneAll = 0;
-    const rows = settings.subjects.map(sub => {
+    // Exam prep first: during an exam week it is what matters most.
+    const prepRows = (settings.exams || []).map(ex => {
+      let planned = 0;
+      let finished = 0;
+      days.forEach(d => d.blocks.forEach(b => {
+        if (!b.prep || !b.subjectId.startsWith('exam-' + ex.id + '-')) return;
+        planned += b.end - b.start;
+        if (done[b.id]) finished += b.end - b.start;
+      }));
+      if (!planned) return '';
+      plannedAll += planned;
+      doneAll += finished;
+      const dUntil = S.daysUntil(ex.date, new Date());
+      return '<div class="stat" style="--c:var(--c-exam)"><div class="stat-head"><strong>Ôn thi ' + esc(ex.name) + '</strong>' +
+        (dUntil !== null && dUntil >= 0 ? '<em class="exam soon">' + (dUntil === 0 ? 'Thi hôm nay' : 'Thi sau ' + dUntil + ' ngày') + '</em>' : '') +
+        '<span>' + durationLabel(finished) + ' / ' + durationLabel(planned) + '</span></div>' +
+        '<div class="progress"><span style="width:' + Math.round(finished / planned * 100) + '%"></span></div></div>';
+    }).join('');
+
+    const rows = prepRows + settings.subjects.map(sub => {
       let planned = 0;
       let finished = 0;
       days.forEach(d => d.blocks.forEach(b => {
@@ -352,6 +380,7 @@
         planned += b.end - b.start;
         if (done[b.id]) finished += b.end - b.start;
       }));
+      if (!planned && sub.continuous) return ''; // a paused video course has nothing to show this week
       plannedAll += planned;
       doneAll += finished;
       const pct = planned ? Math.round(finished / planned * 100) : 0;
@@ -409,12 +438,29 @@
         '<p class="muted small">Bấm × chỉ ẩn app xuống khay hệ thống để vẫn nhắc giờ. Thoát hẳn: chuột phải icon dưới khay.</p></section>'
       : '';
 
+    const exams = (s.exams || []).map((ex, i) =>
+      '<div class="exam-row">' +
+      '<input type="text" name="exam-name-' + i + '" value="' + esc(ex.name) + '" aria-label="Môn thi" maxlength="30">' +
+      '<label class="mini toggle"><input type="checkbox" name="exam-pe-' + i + '"' + ((ex.parts || []).includes('PE') ? ' checked' : '') + '><span>PE</span></label>' +
+      '<label class="mini toggle"><input type="checkbox" name="exam-fe-' + i + '"' + ((ex.parts || []).includes('FE') ? ' checked' : '') + '><span>FE</span></label>' +
+      '<label class="mini"><input type="date" name="exam-date-' + i + '" value="' + esc(ex.date) + '"><span>ngày thi</span></label>' +
+      '<label class="mini"><input type="time" name="exam-start-' + i + '" value="' + esc(ex.start) + '"><span>bắt đầu</span></label>' +
+      '<label class="mini"><input type="time" name="exam-end-' + i + '" value="' + esc(ex.end) + '"><span>kết thúc</span></label>' +
+      '<button type="button" class="icon-btn" data-remove-exam="' + i + '" aria-label="Xoá kỳ thi">×</button>' +
+      '</div>'
+    ).join('');
+
     return system +
+      '<section><h3>Kỳ thi</h3>' +
+      '<p class="muted small">App tự xếp lịch ôn, thay vào giờ khoá video: PE luyện đề 2h mỗi tối trong 7 ngày trước thi; ' +
+      'FE học bài 2 ngày trước, ôn nhẹ 1h ngày trước thi. Những tối ôn thi kết thúc đúng giờ để ngủ đủ.</p>' +
+      exams +
+      '<button type="button" class="btn ghost small" id="add-exam">+ Thêm kỳ thi</button></section>' +
       '<section><h3>Ngày đi học</h3>' +
       '<label class="field"><span>Bắt đầu lịch từ ngày</span><input type="date" name="startDate" value="' + esc(s.startDate) + '"></label>' +
       '<div class="field"><span>Ngày đi học ở trường (ngày không tick là ngày nghỉ)</span><div class="chips">' + days + '</div></div>' +
       '<div class="two">' + time('schoolStart', 'Vào học', s.schoolStart) + time('schoolEnd', 'Tan học', s.schoolEnd) + '</div>' +
-      '<div class="two">' + time('eveningStart', 'Tự học tối từ', s.eveningStart) + time('eveningEnd', 'Đến (qua 0h vẫn được)', s.eveningEnd) + '</div>' +
+      '<div class="two">' + time('eveningStart', 'Tự học tối từ', s.eveningStart) + time('eveningEnd', 'Đến (áp dụng cho tối ôn thi, hoặc khi tắt kéo dài)', s.eveningEnd) + '</div>' +
       num('morningPrepMin', 'Thời gian từ lúc dậy đến giờ vào học (phút)', 0, 240) +
       '</section>' +
       '<section><h3>Ngày nghỉ</h3>' +
@@ -429,6 +475,8 @@
       '<section><h3>Môn học</h3>' +
       '<label class="switch"><input type="checkbox" name="alternateVideos"' + (s.alternateVideos ? ' checked' : '') +
       '><span>Ngày đi học chỉ học một khoá video, luân phiên từng ngày</span></label>' +
+      '<label class="switch"><input type="checkbox" name="revisionQuota"' + (s.revisionMode !== 'fit' ? ' checked' : '') +
+      '><span>Ngày thường mỗi môn ôn đủ số phút/ngày (buổi tối kéo dài thêm nếu cần)</span></label>' +
       '<p class="muted small">Môn “học liền” (khoá video) được xếp nguyên một khối đúng số phút/ngày. ' +
       'Các môn còn lại chia phần thời gian dư theo tỉ lệ phút/ngày. Môn có ngày thi trong 14 ngày tới được tự động tăng giờ.</p>' +
       subjects +
@@ -462,6 +510,19 @@
     num('remindBeforeMin', 1, 30);
     num('videoBreakMin', 5, 45);
     next.alternateVideos = fd.get('alternateVideos') === 'on';
+    next.revisionMode = fd.get('revisionQuota') === 'on' ? 'quota' : 'fit';
+    next.exams = (next.exams || []).map((ex, i) => {
+      const parts = [];
+      if (fd.get('exam-pe-' + i) === 'on') parts.push('PE');
+      if (fd.get('exam-fe-' + i) === 'on') parts.push('FE');
+      return Object.assign({}, ex, {
+        name: String(fd.get('exam-name-' + i) || '').trim() || ex.name,
+        parts,
+        date: fd.get('exam-date-' + i) || ex.date,
+        start: fd.get('exam-start-' + i) || ex.start,
+        end: fd.get('exam-end-' + i) || ex.end,
+      });
+    });
     next.subjects = next.subjects.map((sub, i) => {
       const quota = Number(fd.get('sub-quota-' + i));
       return Object.assign({}, sub, {
@@ -554,6 +615,20 @@
         const next = readForm(form);
         const removed = next.subjects.splice(Number(removeBtn.dataset.remove), 1)[0];
         if (!confirm('Xoá môn ' + removed.name + ' khỏi lịch?')) return;
+        applySettings(next);
+        rerenderForm();
+      }
+      const removeExam = e.target.closest('[data-remove-exam]');
+      if (removeExam) {
+        const next = readForm(form);
+        const removed = next.exams.splice(Number(removeExam.dataset.removeExam), 1)[0];
+        if (!confirm('Xoá kỳ thi ' + removed.name + '? Lịch ôn của nó cũng sẽ bị xoá.')) return;
+        applySettings(next);
+        rerenderForm();
+      }
+      if (e.target.id === 'add-exam') {
+        const next = readForm(form);
+        next.exams.push({ id: 'ex-' + Date.now(), name: 'Môn thi', parts: ['FE'], date: S.dateKey(S.addDays(new Date(), 7)), start: '07:30', end: '09:00' });
         applySettings(next);
         rerenderForm();
       }

@@ -44,7 +44,7 @@
   ];
 
   const DEFAULTS = {
-    version: 4,
+    version: 5,
     startDate: '2026-11-30',
     schoolDays: [1, 2, 3, 4, 5, 6],
     schoolStart: '07:30',
@@ -54,6 +54,13 @@
     morningPrepMin: 60,
     // School days take ONE video course, rotating day by day; rest days take all of them.
     alternateVideos: true,
+    /*
+     * 'quota': on ordinary school days (no exam prep) every revision subject gets one
+     *          full session of its quotaMin, and the evening runs as late as that needs.
+     * 'fit':   everything is squeezed into eveningStart..eveningEnd.
+     * Exam-prep and exam days always use 'fit', so the nights before exams stay full length.
+     */
+    revisionMode: 'quota',
     restDay: { wake: '08:00', bed: '23:30', segments: REST_DAY_TEMPLATE },
     focusMin: 50,
     shortBreakMin: 10,
@@ -61,6 +68,12 @@
     longBreakEvery: 3,
     videoBreakMin: 15,
     remindBeforeMin: 5,
+    /*
+     * Exams: { id, name, parts: ['PE', 'FE'], date: 'YYYY-MM-DD', start: 'HH:MM', end: 'HH:MM' }.
+     * Prep blocks are generated from them (see prepFor) and replace the day's video course.
+     */
+    exams: [],
+    examPrep: { peDays: 7, peMin: 120, feStudyMin: 120, feLightMin: 60, peLightMin: 60 },
     subjects: [
       { id: 'react', name: 'ReactJS', note: 'Khoá video', quotaMin: 120, continuous: true, exam: '', color: '#2f86c9' },
       { id: 'backend', name: 'Backend', note: 'Khoá video', quotaMin: 120, continuous: true, exam: '', color: '#c9961a' },
@@ -117,11 +130,19 @@
     if (bed < 12 * 60) bed += 1440; // a bedtime like 00:30 belongs to the same evening
     return bed;
   }
+  function examsOn(date, s) {
+    const key = dateKey(date);
+    return (s.exams || []).filter(ex => ex.date === key && ex.start && ex.end)
+      .sort((a, b) => toMin(a.start) - toMin(b.start));
+  }
+  // On an exam day you must be up early enough to get there, even on a rest day.
   function wakeOn(date, s) {
-    return isSchoolDay(date, s) ? toMin(s.schoolStart) - s.morningPrepMin : toMin(s.restDay.wake);
+    const normal = isSchoolDay(date, s) ? toMin(s.schoolStart) - s.morningPrepMin : toMin(s.restDay.wake);
+    const exams = examsOn(date, s);
+    return exams.length ? Math.min(normal, toMin(exams[0].start) - s.morningPrepMin) : normal;
   }
   function bedOn(date, s) {
-    return isSchoolDay(date, s) ? eveningEndAbs(s) : restBedAbs(s);
+    return isSchoolDay(date, s) ? schoolEveningEnd(date, s) : restBedAbs(s);
   }
   // Minutes of sleep on the night after `date`.
   function sleepAfter(date, s) {
@@ -149,14 +170,16 @@
    * first in the first window long enough for it. Whatever time is left in
    * the window is filled with normal focus/break sessions.
    */
-  function fillWindow(blocks, start, end, s, pending, hint) {
+  function fillWindow(blocks, start, end, s, pending, hint, fixedLength) {
     const groupSize = s.subjects.filter(x => !x.continuous && Number(x.quotaMin) > 0).length;
     let cursor = start;
     for (let i = 0; i < pending.length;) {
       const sub = pending[i];
       const len = Number(sub.quotaMin);
       if (end - cursor < len) { i++; continue; }
-      blocks.push({ type: 'study', continuous: true, subjectId: sub.id, start: cursor, end: cursor + len });
+      const block = { type: 'study', continuous: true, subjectId: sub.id, start: cursor, end: cursor + len };
+      if (sub.prep) Object.assign(block, { prep: true, title: sub.name, hint: sub.hint });
+      blocks.push(block);
       cursor += len;
       pending.splice(i, 1);
       if (end - (cursor + s.videoBreakMin) >= MIN_SESSION) {
@@ -165,7 +188,7 @@
       }
     }
 
-    const plan = planSessions(end - cursor, s, groupSize);
+    const plan = fixedLength ? fixedSessions(end - cursor, s, fixedLength) : planSessions(end - cursor, s, groupSize);
     for (let i = 0; i < plan.count; i++) {
       const block = { type: 'study', start: cursor, end: cursor + plan.length };
       if (hint) block.hint = hint;
@@ -185,6 +208,14 @@
    * end (50 + 50 + 30), so whichever subject lands last is always short-changed.
    * Equal lengths (43 + 43 + 43) keep every subject's evening the same.
    */
+  // Sessions of an exact length with short breaks between ('quota' revision mode).
+  function fixedSessions(available, s, length) {
+    const count = Math.max(0, Math.floor((available + s.shortBreakMin) / (length + s.shortBreakMin)));
+    const breaks = [];
+    for (let i = 1; i < count; i++) breaks.push({ long: false, min: s.shortBreakMin });
+    return { count, length, breaks };
+  }
+
   function breaksFor(count, s) {
     const list = [];
     for (let i = 1; i < count; i++) {
@@ -224,15 +255,43 @@
     return { count, length, breaks: breaksFor(count, s) };
   }
 
-  function schoolDayLayout(s, pending) {
+  function schoolDayLayout(date, s, pending) {
     const blocks = [];
     const ss = toMin(s.schoolStart);
     const se = toMin(s.schoolEnd);
     const eveStart = toMin(s.eveningStart);
     blocks.push({ type: 'school', start: ss, end: se });
     if (eveStart > se) blocks.push({ type: 'rest', label: 'Về nhà · ăn tối · tắm', start: se, end: eveStart });
-    fillWindow(blocks, Math.max(eveStart, se), eveningEndAbs(s), s, pending);
+    const fixed = extendsEvening(date, s) ? revisionLength(s) : 0;
+    fillWindow(blocks, Math.max(eveStart, se), schoolEveningEnd(date, s), s, pending, undefined, fixed);
     return blocks;
+  }
+
+  function revisionSubjects(s) { return s.subjects.filter(x => !x.continuous && Number(x.quotaMin) > 0); }
+  function revisionLength(s) {
+    const subs = revisionSubjects(s);
+    return subs.length ? Math.round(subs.reduce((a, x) => a + Number(x.quotaMin), 0) / subs.length) : 0;
+  }
+  function extendsEvening(date, s) {
+    return s.revisionMode !== 'fit' && isSchoolDay(date, s) && !examsOn(date, s).length && !prepFor(date, s).length;
+  }
+  /*
+   * When the evening of `date` ends. In 'quota' mode on an ordinary school day it is
+   * computed from what must fit: the video block(s) and their breaks, then one
+   * full session per revision subject with short breaks between them.
+   */
+  function schoolEveningEnd(date, s) {
+    if (!extendsEvening(date, s)) return eveningEndAbs(s);
+    const videos = videosFor(date, s);
+    const n = revisionSubjects(s).length;
+    const items = videos.length + n;
+    let end = toMin(s.eveningStart);
+    videos.forEach((v, i) => {
+      end += Number(v.quotaMin);
+      if (i < items - 1) end += s.videoBreakMin;
+    });
+    end += n * revisionLength(s) + Math.max(0, n - 1) * s.shortBreakMin;
+    return end;
   }
 
   function restDayLayout(s, pending) {
@@ -271,9 +330,78 @@
     return [all[schoolDayIndex(date, s) % all.length]];
   }
 
+  /*
+   * Exam preparation for `date`, as continuous pseudo-subjects. Rules:
+   * - FE: two days before = study the material; the day before = light review only
+   *   (re-reading mistakes, nothing new), so the brain is not overloaded on exam eve.
+   * - PE: one full timed practice exam per day, for up to `peDays` days; when FE prep
+   *   takes the last two days, the eve keeps a short PE run so the hands stay warm.
+   * Exams have deadlines and video courses do not, so prep replaces the video slot.
+   */
+  function prepFor(date, s) {
+    const p = Object.assign({}, DEFAULTS.examPrep, s.examPrep);
+    const out = [];
+    for (const ex of s.exams || []) {
+      const d = daysUntil(ex.date, date);
+      if (d === null || d < 1) continue;
+      const parts = ex.parts || [];
+      const pe = parts.includes('PE');
+      const fe = parts.includes('FE');
+      const add = (kind, title, hint, min) => out.push({
+        id: 'exam-' + ex.id + '-' + kind, name: ex.name + ' · ' + title, hint, quotaMin: min, continuous: true, prep: true,
+      });
+      if (fe && d === 2) {
+        add('fe', 'Học bài FE', 'Học kỹ lý thuyết, tự làm câu hỏi trắc nghiệm', p.feStudyMin);
+      } else if (fe && d === 1) {
+        add('fe-light', 'Ôn nhẹ FE', 'Lướt ghi chú và chỗ hay sai, không học bài mới', p.feLightMin);
+        if (pe) add('pe-light', 'Làm nhanh 1 đề PE', 'Bấm giờ, chỉ để giữ tay quen', p.peLightMin);
+      } else if (pe && d <= p.peDays) {
+        add('pe', 'Luyện đề PE', 'Làm trọn 1 đề, bấm giờ như thi thật', p.peMin);
+      }
+    }
+    return out;
+  }
+
+  function examTitle(ex) {
+    return 'Thi ' + (ex.parts && ex.parts.length ? ex.parts.join(' + ') + ' ' : '') + ex.name;
+  }
+
+  // Exam day: get there, sit the exam(s), rest, then only the light evening of the rest-day template.
+  function examDayLayout(date, s, exams, pending) {
+    const blocks = [];
+    const wake = wakeOn(date, s);
+    let cursor = toMin(exams[0].start);
+    if (cursor > wake) blocks.push({ type: 'rest', label: 'Dậy · ăn sáng · đi thi', start: wake, end: cursor });
+    for (const ex of exams) {
+      const start = Math.max(toMin(ex.start), cursor);
+      const end = toMin(ex.end);
+      if (end <= start) continue;
+      blocks.push({ type: 'exam', label: examTitle(ex), start, end });
+      cursor = end;
+    }
+    const segs = s.restDay.segments;
+    const lastStudy = segs.map(x => x.kind).lastIndexOf('study');
+    const evening = lastStudy >= 0 ? segs.slice(lastStudy) : [];
+    const bed = bedOn(date, s);
+    const eveningStart = evening.length ? Math.max(toMin(evening[0].start), cursor) : bed;
+    if (eveningStart > cursor) blocks.push({ type: 'rest', label: 'Nghỉ ngơi sau thi', start: cursor, end: eveningStart });
+    for (const seg of evening) {
+      const start = Math.max(toMin(seg.start), cursor);
+      const end = Math.min(toMin(seg.end), bed);
+      if (end <= start) continue;
+      if (seg.kind === 'study') fillWindow(blocks, start, end, s, pending, 'Học nhẹ sau thi: ôn lại, không học bài mới');
+      else blocks.push({ type: seg.kind, label: seg.label, start, end });
+    }
+    return blocks;
+  }
+
   function dayLayout(date, s) {
-    const pending = videosFor(date, s);
-    const blocks = isSchoolDay(date, s) ? schoolDayLayout(s, pending) : restDayLayout(s, pending);
+    const exams = examsOn(date, s);
+    const prep = prepFor(date, s);
+    // Prep replaces the video course; on the exam day itself there are no videos either.
+    const pending = prep.length ? prep : exams.length ? [] : videosFor(date, s);
+    const blocks = exams.length ? examDayLayout(date, s, exams, pending)
+      : isSchoolDay(date, s) ? schoolDayLayout(date, s, pending) : restDayLayout(s, pending);
     const bed = bedOn(date, s);
     blocks.push({ type: 'sleep', start: bed, end: 1440 + wakeOn(addDays(date, 1), s) });
     // Anything still pending did not fit in any window today: report it instead of hiding it.
@@ -355,5 +483,6 @@
     DEFAULTS, cloneDefaults, MIN_SESSION,
     toMin, fmt, midnight, addDays, startOfWeek, dateKey, parseDate, absTime, daysUntil,
     isSchoolDay, eveningEndAbs, wakeOn, bedOn, sleepAfter, shortestSleep, urgency, buildWeek,
+    examsOn, prepFor,
   };
 });
