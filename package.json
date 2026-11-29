@@ -1,0 +1,45 @@
+{
+  "name": "studyflow",
+  "productName": "StudyFlow",
+  "version": "1.0.0",
+  "description": "Desktop study planner that builds a daily schedule around school hours and reminds you when each session starts.",
+  "main": "src/main/main.js",
+  "author": "Tuan Phat",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "icons": "node scripts/build-icons.mjs",
+    "dist": "electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "com.tuanphat.studyflow",
+    "productName": "StudyFlow",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "StudyFlow"
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "png-to-ico": "^2.1.8",
+    "sharp": "^0.33.5"
+  }
+}

@@ -1,0 +1,13 @@
+/*
+ * Preload: the narrow, explicit bridge between the page and Electron.
+ * The page never gets Node or ipcRenderer directly, only these functions,
+ * so a bug in page code cannot be turned into access to the file system.
+ */
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('studyflow', {
+  notify: (title, body) => ipcRenderer.send('notify', { title, body }),
+  getAutostart: () => ipcRenderer.invoke('autostart:get'),
+  setAutostart: enabled => ipcRenderer.invoke('autostart:set', enabled),
+  appInfo: () => ipcRenderer.invoke('app:info'),
+});

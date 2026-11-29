@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Only local files may run. Inline style attributes are allowed for per-subject colours. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>StudyFlow</title>
+  <link rel="icon" href="logo.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <img src="logo.png" alt="" width="40" height="40">
+        <div>
+          <h1>StudyFlow</h1>
+          <p id="today-label" class="muted small"></p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="btn-notify" class="btn ghost" type="button" hidden>Bật thông báo</button>
+        <button id="btn-settings" class="btn" type="button">Cài đặt</button>
+      </div>
+    </header>
+
+    <div id="sleep-warning" class="banner" hidden></div>
+
+    <section id="now" class="card now" aria-live="polite"></section>
+
+    <div class="week-bar">
+      <button id="prev-week" class="icon-btn" type="button" aria-label="Tuần trước">‹</button>
+      <span id="week-range" class="muted"></span>
+      <button id="next-week" class="icon-btn" type="button" aria-label="Tuần sau">›</button>
+      <button id="go-today" class="btn ghost small" type="button">Hôm nay</button>
+    </div>
+    <nav id="week" class="week"></nav>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-head">
+          <h2 id="day-title"></h2>
+          <span id="day-summary" class="muted small"></span>
+        </div>
+        <ol id="timeline" class="timeline"></ol>
+      </section>
+
+      <aside class="card">
+        <div class="card-head"><h2>Tiến độ tuần</h2><span id="week-total" class="muted small"></span></div>
+        <div id="stats" class="stats"></div>
+        <p id="ratio-note" class="muted small note"></p>
+        <p class="muted small note">Tick ô bên phải mỗi buổi khi học xong. Thanh tiến độ cho thấy bạn theo kịp lịch tới đâu.</p>
+      </aside>
+    </main>
+
+    <footer class="foot muted small"><span id="app-version"></span></footer>
+  </div>
+
+  <dialog id="settings" class="dialog">
+    <div class="dialog-head">
+      <h2>Cài đặt</h2>
+      <button id="btn-close" class="icon-btn" type="button" aria-label="Đóng">×</button>
+    </div>
+    <form id="settings-form" class="settings-form"></form>
+    <div class="dialog-foot">
+      <div class="foot-group">
+        <button id="btn-export" class="btn ghost small" type="button">Sao lưu</button>
+        <button id="btn-import" class="btn ghost small" type="button">Khôi phục</button>
+        <input id="import-file" type="file" accept="application/json,.json" hidden>
+      </div>
+      <div class="foot-group">
+        <button id="btn-reset" class="btn ghost small" type="button">Mặc định</button>
+        <button id="btn-test" class="btn" type="button">Thử nhắc giờ</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+
+  <script src="../core/scheduler.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

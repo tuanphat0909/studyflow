@@ -1,0 +1,142 @@
+/*
+ * Electron main process: owns the window, the tray icon, native notifications
+ * and the "start with Windows" setting. All planning logic stays in the renderer
+ * (src/core/scheduler.js) so the app also runs in a plain browser for development.
+ */
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, shell } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const APP_ID = 'com.tuanphat.studyflow';
+const ASSETS = path.join(__dirname, '..', '..', 'assets');
+
+let win = null;
+let tray = null;
+let quitting = false;
+let trayHintShown = false;
+
+// A second launch (e.g. clicking the shortcut while it already runs in the tray)
+// should focus the existing window, not start another copy with its own reminders.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', showWindow);
+  app.whenReady().then(start);
+}
+
+// Windows needs an AppUserModelID for toast notifications to show the app name and icon.
+app.setAppUserModelId(APP_ID);
+
+function start() {
+  Menu.setApplicationMenu(null);
+  createWindow();
+  createTray();
+  registerIpc();
+  if (app.isPackaged && !app.getLoginItemSettings().openAtLogin && !hasAskedAutostart()) {
+    setAutostart(true); // first run of the installed app: start with Windows by default
+  }
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1180,
+    height: 880,
+    minWidth: 420,
+    minHeight: 560,
+    title: 'StudyFlow',
+    icon: path.join(ASSETS, 'icon.png'),
+    backgroundColor: '#141513',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      // Reminders run on a 1s timer in the renderer; without this Chromium slows
+      // timers in hidden windows and a reminder could arrive a minute late.
+      backgroundThrottling: false,
+    },
+  });
+
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.once('ready-to-show', () => win.show());
+
+  // Closing hides to the tray so reminders keep working; "Thoát" in the tray quits for real.
+  win.on('close', event => {
+    if (quitting) return;
+    event.preventDefault();
+    win.hide();
+    if (!trayHintShown) {
+      trayHintShown = true;
+      notify('StudyFlow vẫn đang chạy', 'App nằm dưới khay hệ thống để tiếp tục nhắc giờ. Chuột phải icon để thoát hẳn.');
+    }
+  });
+
+  // Links (if any are ever added) open in the real browser, never inside the app window.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+}
+
+function createTray() {
+  tray = new Tray(nativeImage.createFromPath(path.join(ASSETS, 'tray.png')));
+  tray.setToolTip('StudyFlow');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Mở StudyFlow', click: showWindow },
+    { type: 'separator' },
+    { label: 'Thoát', click: () => { quitting = true; app.quit(); } },
+  ]));
+  tray.on('click', showWindow);
+}
+
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function notify(title, body) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, icon: path.join(ASSETS, 'icon.png') });
+  n.on('click', showWindow);
+  n.show();
+}
+
+// ---------- start with Windows ----------
+function loginItemOptions(enabled) {
+  // In development the executable is electron.exe, so the app folder must be passed as an argument.
+  return app.isPackaged
+    ? { openAtLogin: enabled }
+    : { openAtLogin: enabled, path: process.execPath, args: [path.resolve(__dirname, '..', '..')] };
+}
+function setAutostart(enabled) {
+  app.setLoginItemSettings(loginItemOptions(enabled));
+  markAskedAutostart();
+  return getAutostart();
+}
+function getAutostart() {
+  return app.getLoginItemSettings(loginItemOptions(true)).openAtLogin;
+}
+
+// Remember that the default was applied once, so turning it off in Settings sticks.
+const flagFile = () => path.join(app.getPath('userData'), 'autostart-initialized');
+function hasAskedAutostart() { return fs.existsSync(flagFile()); }
+function markAskedAutostart() {
+  try { fs.writeFileSync(flagFile(), new Date().toISOString()); } catch (e) { /* not critical */ }
+}
+
+// ---------- IPC (the only things the renderer is allowed to ask for) ----------
+function registerIpc() {
+  ipcMain.on('notify', (_event, payload) => {
+    if (!payload || typeof payload.title !== 'string') return;
+    notify(payload.title.slice(0, 120), String(payload.body || '').slice(0, 300));
+  });
+  ipcMain.handle('autostart:get', () => getAutostart());
+  ipcMain.handle('autostart:set', (_event, enabled) => setAutostart(Boolean(enabled)));
+  ipcMain.handle('app:info', () => ({ version: app.getVersion(), packaged: app.isPackaged }));
+}
+
+app.on('before-quit', () => { quitting = true; });
+app.on('window-all-closed', () => { /* stay alive in the tray */ });

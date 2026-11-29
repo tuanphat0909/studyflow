@@ -1,0 +1,600 @@
+/*
+ * StudyFlow renderer: UI, persistence and reminders.
+ * Planning rules live in ../core/scheduler.js; Electron-only features are
+ * reached through window.studyflow (see src/main/preload.js). When that bridge
+ * is missing (plain browser during development) the app falls back to web APIs.
+ */
+(function () {
+  'use strict';
+
+  const S = window.Scheduler;
+  const bridge = window.studyflow || null;
+  const KEYS = { settings: 'sf.settings', done: 'sf.done', fired: 'sf.fired' };
+  const WEEKDAY_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+  const WEEKDAY_FULL = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+  const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
+  const MIN_HEALTHY_SLEEP = 7 * 60;
+  const START_GRACE_MS = 2 * 60000; // a start reminder still fires if the app wakes up to 2 min late
+
+  // ---------- storage ----------
+  function load(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+  function save(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage blocked: still works for this session */ }
+  }
+
+  // Merge saved settings over defaults so fields added in later versions get sensible values.
+  function withDefaults(saved) {
+    const base = S.cloneDefaults();
+    if (!saved || typeof saved !== 'object') return base;
+    const merged = Object.assign(base, saved);
+    merged.restDay = Object.assign(S.cloneDefaults().restDay, saved.restDay || {});
+    if (!Array.isArray(merged.subjects) || !merged.subjects.length) merged.subjects = S.cloneDefaults().subjects;
+    merged.version = S.DEFAULTS.version;
+    return merged;
+  }
+
+  let settings = withDefaults(load(KEYS.settings, null));
+  let done = load(KEYS.done, {});
+  let fired = load(KEYS.fired, {});
+  let selected = clampToStart(S.midnight(new Date()));
+
+  function clampToStart(date) {
+    const start = S.parseDate(settings.startDate);
+    return start && date < start ? start : date;
+  }
+
+  // ---------- plan cache (a whole week at a time: days depend on each other) ----------
+  const weekCache = new Map();
+  function weekOf(date) {
+    const key = S.dateKey(S.startOfWeek(date));
+    if (!weekCache.has(key)) weekCache.set(key, S.buildWeek(date, settings));
+    return weekCache.get(key);
+  }
+  function dayOf(date) {
+    const key = S.dateKey(date);
+    return weekOf(date).find(d => d.key === key);
+  }
+  function subjectOf(id) { return settings.subjects.find(x => x.id === id); }
+
+  // ---------- block presentation ----------
+  function blockTitle(b) {
+    switch (b.type) {
+      case 'study': return (subjectOf(b.subjectId) || {}).name || 'Tự học';
+      case 'break': return b.long ? 'Nghỉ dài' : 'Nghỉ ngắn';
+      case 'school': return 'Học ở trường';
+      case 'rest':
+      case 'review': return b.label;
+      case 'sleep': return 'Đi ngủ';
+      default: return '';
+    }
+  }
+  function blockHint(b) {
+    switch (b.type) {
+      case 'study': {
+        const parts = [(subjectOf(b.subjectId) || {}).note];
+        if (b.continuous) parts.push('học liền, không tách');
+        if (b.hint) parts.push(b.hint);
+        return parts.filter(Boolean).join(' · ');
+      }
+      case 'break': return b.long ? 'Rời bàn, ăn nhẹ, đi lại vài phút' : 'Đứng dậy, uống nước, nhìn ra xa';
+      case 'school': return 'Tập trung trên lớp, tối về đã có lịch sẵn';
+      case 'review': return 'Môn nào đang chậm? Tuần sau có bài kiểm tra nào?';
+      case 'sleep': return 'Dậy lúc ' + S.fmt(b.end);
+      default: return '';
+    }
+  }
+  function blockColor(b) {
+    if (b.type === 'study') return (subjectOf(b.subjectId) || {}).color || 'var(--accent)';
+    return 'var(--c-' + b.type + ')';
+  }
+  function durationLabel(min) {
+    const h = Math.floor(min / 60);
+    const m = Math.round(min % 60);
+    if (!h) return m + ' phút';
+    return m ? h + 'h' + String(m).padStart(2, '0') : h + ' giờ';
+  }
+  function esc(str) {
+    return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  // ---------- "now" lookup (yesterday's plan can still be running after midnight) ----------
+  function timeline(now) {
+    const today = S.midnight(now);
+    const items = [];
+    [-1, 0, 1].forEach(offset => {
+      const day = dayOf(S.addDays(today, offset));
+      day.blocks.forEach(b => items.push({ b, day, s: S.absTime(day.date, b.start), e: S.absTime(day.date, b.end) }));
+    });
+    return items;
+  }
+  function findNowNext(now) {
+    let current = null;
+    let next = null;
+    for (const it of timeline(now)) {
+      if (now >= it.s && now < it.e) current = it;
+      if (it.s > now && (!next || it.s < next.s)) next = it;
+    }
+    return { current, next };
+  }
+
+  // ---------- reminders ----------
+  let audioCtx = null;
+  function unlockAudio() {
+    if (audioCtx) return;
+    try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audioCtx = null; }
+  }
+  document.addEventListener('pointerdown', unlockAudio);
+
+  function beep() {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    [[0, 660], [0.22, 880]].forEach(([off, freq]) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, t + off);
+      gain.gain.exponentialRampToValueAtTime(0.25, t + off + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + off + 0.2);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(t + off);
+      osc.stop(t + off + 0.22);
+    });
+  }
+
+  function showToast(title, body) {
+    const box = document.getElementById('toasts');
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.innerHTML = '<strong>' + esc(title) + '</strong>' + (body ? '<span>' + esc(body) + '</span>' : '');
+    box.appendChild(el);
+    setTimeout(() => el.classList.add('leaving'), 9000);
+    setTimeout(() => el.remove(), 9400);
+  }
+
+  function notify(title, body) {
+    showToast(title, body);
+    beep();
+    if (bridge) { bridge.notify(title, body); return; } // native Windows toast, works while hidden in the tray
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try { new Notification(title, { body, tag: 'studyflow', renotify: true }); } catch (e) { /* toast above is the fallback */ }
+    }
+  }
+
+  function markFired(id) {
+    fired[id] = Date.now();
+    const cutoff = Date.now() - 3 * 86400000;
+    Object.keys(fired).forEach(k => { if (fired[k] < cutoff) delete fired[k]; });
+    save(KEYS.fired, fired);
+  }
+
+  function checkReminders(now) {
+    const lead = settings.remindBeforeMin * 60000;
+    for (const { b, s } of timeline(now)) {
+      const preId = 'pre:' + b.id;
+      const goId = 'go:' + b.id;
+      const announcesAhead = b.type === 'study' || b.type === 'school' || b.type === 'sleep';
+
+      if (announcesAhead && now >= s - lead && now < s && !fired[preId]) {
+        markFired(preId);
+        const mins = Math.max(1, Math.round((s - now) / 60000));
+        notify('Còn ' + mins + ' phút: ' + blockTitle(b), S.fmt(b.start) + ' – ' + S.fmt(b.end) + (blockHint(b) ? ' · ' + blockHint(b) : ''));
+      }
+      if (now >= s && now - s < START_GRACE_MS && !fired[goId]) {
+        markFired(goId);
+        if (b.type === 'study') notify('Bắt đầu: ' + blockTitle(b), durationLabel(b.end - b.start) + (b.continuous ? ' liền một mạch' : '') + ', cất điện thoại đi nhé');
+        else if (b.type === 'break') notify(blockTitle(b) + ' ' + durationLabel(b.end - b.start), blockHint(b));
+        else if (b.type === 'sleep') notify('Hết giờ, đi ngủ thôi', blockHint(b));
+        else if (b.type === 'school') notify('Đến giờ học ở trường', blockHint(b));
+        else if (b.type === 'review') notify(blockTitle(b), blockHint(b));
+      }
+    }
+  }
+
+  // ---------- rendering ----------
+  const $ = id => document.getElementById(id);
+
+  function renderHeader() {
+    const now = new Date();
+    $('today-label').textContent = WEEKDAY_FULL[now.getDay()] + ', ' + now.toLocaleDateString('vi-VN');
+    const btn = $('btn-notify');
+    if (bridge || !('Notification' in window)) { btn.hidden = true; return; }
+    btn.hidden = Notification.permission === 'granted';
+    btn.disabled = Notification.permission === 'denied';
+    btn.textContent = Notification.permission === 'denied' ? 'Thông báo bị chặn' : 'Bật thông báo';
+  }
+
+  function renderWarning() {
+    const sleep = S.shortestSleep(settings);
+    const el = $('sleep-warning');
+    if (sleep >= MIN_HEALTHY_SLEEP) { el.hidden = true; return; }
+    el.hidden = false;
+    el.innerHTML = '<strong>Đêm ngắn nhất chỉ ngủ được ' + durationLabel(sleep) + '.</strong> ' +
+      'Ngủ dưới 7 tiếng làm giảm khả năng ghi nhớ bài vừa học. Chủ nhật đã được xếp để bù lại một phần.';
+  }
+
+  function countdown(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const two = n => String(n).padStart(2, '0');
+    return (h ? h + ':' + two(m) : m) + ':' + two(s);
+  }
+
+  function renderNow() {
+    const now = new Date();
+    const { current, next } = findNowNext(now);
+    const el = $('now');
+    const start = S.parseDate(settings.startDate);
+    if (start && now < start && !current) {
+      el.style.setProperty('--c', 'var(--accent)');
+      el.innerHTML = '<p class="eyebrow">Sắp bắt đầu</p><h2 class="now-title">Lịch chạy từ ' +
+        esc(start.toLocaleDateString('vi-VN')) + '</h2>' +
+        (next ? '<p class="next">Đầu tiên · <strong>' + esc(blockTitle(next.b)) + '</strong> lúc ' + S.fmt(next.b.start) +
+          ' · còn ' + countdown(next.s - now) + '</p>' : '');
+      return;
+    }
+    if (current) {
+      const total = current.e - current.s;
+      const left = current.e - now;
+      const pct = Math.min(100, Math.max(0, (1 - left / total) * 100));
+      el.style.setProperty('--c', blockColor(current.b));
+      el.innerHTML =
+        '<p class="eyebrow">Đang diễn ra</p>' +
+        '<div class="now-row"><h2 class="now-title">' + esc(blockTitle(current.b)) + '</h2>' +
+        '<span class="countdown">' + countdown(left) + '</span></div>' +
+        '<p class="muted">' + S.fmt(current.b.start) + ' – ' + S.fmt(current.b.end) +
+        (blockHint(current.b) ? ' · ' + esc(blockHint(current.b)) : '') + '</p>' +
+        '<div class="progress"><span style="width:' + pct.toFixed(1) + '%"></span></div>' +
+        (next ? '<p class="next">Tiếp theo · <strong>' + esc(blockTitle(next.b)) + '</strong> lúc ' + S.fmt(next.b.start) + '</p>' : '');
+    } else {
+      el.style.setProperty('--c', 'var(--muted)');
+      el.innerHTML = '<p class="eyebrow">Thời gian tự do</p>' +
+        (next ? '<div class="now-row"><h2 class="now-title">' + esc(blockTitle(next.b)) + '</h2><span class="countdown">' +
+          countdown(next.s - now) + '</span></div><p class="muted">Bắt đầu lúc ' + S.fmt(next.b.start) + '</p>'
+          : '<h2 class="now-title">Không có lịch</h2>');
+    }
+  }
+
+  function studyMinutes(day) {
+    return day.blocks.filter(b => b.type === 'study').reduce((a, b) => a + b.end - b.start, 0);
+  }
+
+  function renderWeek() {
+    const todayKey = S.dateKey(new Date());
+    const days = weekOf(selected);
+    const opts = { day: '2-digit', month: '2-digit' };
+    $('week-range').textContent = days[0].date.toLocaleDateString('vi-VN', opts) + ' – ' +
+      days[6].date.toLocaleDateString('vi-VN', Object.assign({ year: 'numeric' }, opts));
+    $('week').innerHTML = days.map(d => {
+      const cls = ['day-pill'];
+      if (d.key === S.dateKey(selected)) cls.push('selected');
+      if (d.key === todayKey) cls.push('today');
+      if (d.beforeStart) cls.push('inactive');
+      if (!d.isSchool) cls.push('rest-day');
+      return '<button class="' + cls.join(' ') + '" data-date="' + d.key + '">' +
+        '<span class="dow">' + WEEKDAY_SHORT[d.date.getDay()] + '</span>' +
+        '<span class="dom">' + d.date.getDate() + '</span>' +
+        '<span class="hrs">' + (d.beforeStart ? '—' : durationLabel(studyMinutes(d))) + '</span></button>';
+    }).join('');
+  }
+
+  function renderTimeline() {
+    const day = dayOf(selected);
+    const now = new Date();
+    $('day-title').textContent = WEEKDAY_FULL[day.date.getDay()] + ' ' + day.date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+
+    if (day.beforeStart) {
+      $('day-summary').textContent = '';
+      $('timeline').innerHTML = '<li class="empty">Lịch bắt đầu từ ' + esc(S.parseDate(settings.startDate).toLocaleDateString('vi-VN')) + '.</li>';
+      return;
+    }
+
+    const studies = day.blocks.filter(b => b.type === 'study');
+    const doneCount = studies.filter(b => done[b.id]).length;
+    $('day-summary').textContent = (day.isSchool ? 'Ngày đi học' : 'Ngày nghỉ · phục hồi') + ' · học ' + durationLabel(studyMinutes(day)) +
+      ' · xong ' + doneCount + '/' + studies.length +
+      (day.unplaced.length ? ' · Không đủ chỗ cho: ' + day.unplaced.join(', ') : '');
+
+    $('timeline').innerHTML = day.blocks.map(b => {
+      const s = S.absTime(day.date, b.start);
+      const e = S.absTime(day.date, b.end);
+      const cls = ['row', 'type-' + b.type];
+      if (now >= s && now < e) cls.push('current');
+      if (now >= e) cls.push('past');
+      if (done[b.id]) cls.push('done');
+      const check = b.type === 'study'
+        ? '<label class="check" title="Đánh dấu đã học xong"><input type="checkbox" data-id="' + esc(b.id) + '"' + (done[b.id] ? ' checked' : '') + '><span></span></label>'
+        : '';
+      return '<li class="' + cls.join(' ') + '" style="--c:' + blockColor(b) + '">' +
+        '<time>' + S.fmt(b.start) + '<span>' + S.fmt(b.end) + '</span></time>' +
+        '<i class="bar"></i>' +
+        '<div class="body"><strong>' + esc(blockTitle(b)) + '</strong>' +
+        '<span>' + durationLabel(b.end - b.start) + (blockHint(b) ? ' · ' + esc(blockHint(b)) : '') + '</span></div>' +
+        check + '</li>';
+    }).join('');
+  }
+
+  function renderStats() {
+    const days = weekOf(selected).filter(d => !d.beforeStart);
+    let plannedAll = 0;
+    let doneAll = 0;
+    const rows = settings.subjects.map(sub => {
+      let planned = 0;
+      let finished = 0;
+      days.forEach(d => d.blocks.forEach(b => {
+        if (b.type !== 'study' || b.subjectId !== sub.id) return;
+        planned += b.end - b.start;
+        if (done[b.id]) finished += b.end - b.start;
+      }));
+      plannedAll += planned;
+      doneAll += finished;
+      const pct = planned ? Math.round(finished / planned * 100) : 0;
+      const dUntil = S.daysUntil(sub.exam, new Date());
+      const exam = dUntil === null || dUntil < 0 ? '' :
+        '<em class="exam' + (dUntil <= 14 ? ' soon' : '') + '">' + (dUntil === 0 ? 'Thi hôm nay' : 'Thi sau ' + dUntil + ' ngày') + '</em>';
+      return '<div class="stat" style="--c:' + sub.color + '">' +
+        '<div class="stat-head"><strong>' + esc(sub.name) + '</strong>' + exam +
+        '<span>' + durationLabel(finished) + ' / ' + durationLabel(planned) + '</span></div>' +
+        '<div class="progress"><span style="width:' + pct + '%"></span></div></div>';
+    }).join('');
+    $('stats').innerHTML = days.length ? rows : '<p class="muted">Tuần này chưa có lịch.</p>';
+    $('week-total').textContent = plannedAll ? Math.round(doneAll / plannedAll * 100) + '% tuần' : '';
+
+    const day = dayOf(selected);
+    const video = settings.subjects.filter(x => x.continuous && Number(x.quotaMin) > 0);
+    $('ratio-note').textContent = day.beforeStart ? '' :
+      (video.length ? 'Học liền mỗi ngày: ' + video.map(x => x.name + ' ' + durationLabel(Number(x.quotaMin))).join(', ') + '. ' : '') +
+      'Thời gian còn lại hôm nay (' + durationLabel(day.capacity) + ') chia cho các môn ôn bài theo tỉ lệ, môn sắp thi được ưu tiên.';
+  }
+
+  function renderAll() {
+    renderHeader();
+    renderWarning();
+    renderNow();
+    renderWeek();
+    renderTimeline();
+    renderStats();
+  }
+
+  // ---------- settings dialog ----------
+  function settingsFormHtml(autostart) {
+    const s = settings;
+    const days = DAY_ORDER.map(d =>
+      '<label class="chip"><input type="checkbox" name="day" value="' + d + '"' + (s.schoolDays.includes(d) ? ' checked' : '') + '><span>' + WEEKDAY_SHORT[d] + '</span></label>'
+    ).join('');
+    const time = (name, label, value) => '<label class="field"><span>' + label + '</span><input type="time" name="' + name + '" value="' + value + '"></label>';
+    const num = (name, label, min, max) => '<label class="field"><span>' + label + '</span><input type="number" name="' + name + '" min="' + min + '" max="' + max + '" value="' + s[name] + '"></label>';
+    const subjects = s.subjects.map((sub, i) =>
+      '<div class="sub-row">' +
+      '<input type="color" name="sub-color-' + i + '" value="' + esc(sub.color) + '" aria-label="Màu">' +
+      '<input type="text" name="sub-name-' + i + '" value="' + esc(sub.name) + '" aria-label="Tên môn" maxlength="40">' +
+      '<label class="mini"><input type="number" name="sub-quota-' + i + '" min="0" max="480" step="15" value="' + sub.quotaMin + '"><span>phút/ngày</span></label>' +
+      '<label class="mini"><input type="date" name="sub-exam-' + i + '" value="' + esc(sub.exam || '') + '"><span>ngày thi</span></label>' +
+      '<label class="mini toggle"><input type="checkbox" name="sub-cont-' + i + '"' + (sub.continuous ? ' checked' : '') + '><span>học liền</span></label>' +
+      '<button type="button" class="icon-btn" data-remove="' + i + '" aria-label="Xoá môn">×</button>' +
+      '</div>'
+    ).join('');
+    const system = bridge
+      ? '<section><h3>Hệ thống</h3><label class="switch"><input type="checkbox" id="autostart"' + (autostart ? ' checked' : '') +
+        '><span>Tự mở StudyFlow khi bật máy</span></label>' +
+        '<p class="muted small">Bấm × chỉ ẩn app xuống khay hệ thống để vẫn nhắc giờ. Thoát hẳn: chuột phải icon dưới khay.</p></section>'
+      : '';
+
+    return system +
+      '<section><h3>Ngày đi học</h3>' +
+      '<label class="field"><span>Bắt đầu lịch từ ngày</span><input type="date" name="startDate" value="' + esc(s.startDate) + '"></label>' +
+      '<div class="field"><span>Ngày đi học ở trường (ngày không tick là ngày nghỉ)</span><div class="chips">' + days + '</div></div>' +
+      '<div class="two">' + time('schoolStart', 'Vào học', s.schoolStart) + time('schoolEnd', 'Tan học', s.schoolEnd) + '</div>' +
+      '<div class="two">' + time('eveningStart', 'Tự học tối từ', s.eveningStart) + time('eveningEnd', 'Đến (qua 0h vẫn được)', s.eveningEnd) + '</div>' +
+      num('morningPrepMin', 'Thời gian từ lúc dậy đến giờ vào học (phút)', 0, 240) +
+      '</section>' +
+      '<section><h3>Ngày nghỉ</h3>' +
+      '<p class="muted small">Ngày nghỉ được xếp để phục hồi: dậy muộn hơn, ngủ sớm để đầu tuần tỉnh táo, nhưng vẫn học đủ các môn và có buổi ôn tổng hợp tuần.</p>' +
+      '<div class="two">' + time('restWake', 'Dậy lúc', s.restDay.wake) + time('restBed', 'Đi ngủ lúc', s.restDay.bed) + '</div>' +
+      '</section>' +
+      '<section><h3>Nhịp học</h3>' +
+      '<div class="two">' + num('focusMin', 'Mỗi buổi học (phút)', 15, 120) + num('shortBreakMin', 'Nghỉ ngắn (phút)', 3, 30) + '</div>' +
+      '<div class="two">' + num('longBreakMin', 'Nghỉ dài (phút)', 10, 60) + num('longBreakEvery', 'Nghỉ dài sau mỗi (buổi)', 2, 8) + '</div>' +
+      '<div class="two">' + num('remindBeforeMin', 'Nhắc trước (phút)', 1, 30) + num('videoBreakMin', 'Nghỉ sau buổi học liền (phút)', 5, 45) + '</div>' +
+      '</section>' +
+      '<section><h3>Môn học</h3><p class="muted small">Môn “học liền” (khoá video) được xếp nguyên một khối đúng số phút/ngày. ' +
+      'Các môn còn lại chia phần thời gian dư theo tỉ lệ phút/ngày. Môn có ngày thi trong 14 ngày tới được tự động tăng giờ.</p>' +
+      subjects +
+      '<button type="button" class="btn ghost small" id="add-subject">+ Thêm môn</button></section>';
+  }
+
+  function readForm(form) {
+    const fd = new FormData(form);
+    const next = JSON.parse(JSON.stringify(settings));
+    next.startDate = fd.get('startDate') || next.startDate;
+    next.schoolDays = fd.getAll('day').map(Number);
+    ['schoolStart', 'schoolEnd', 'eveningStart', 'eveningEnd'].forEach(k => {
+      const v = fd.get(k);
+      if (v) next[k] = v;
+    });
+    if (S.toMin(next.schoolEnd) <= S.toMin(next.schoolStart)) {
+      next.schoolStart = settings.schoolStart;
+      next.schoolEnd = settings.schoolEnd;
+    }
+    if (fd.get('restWake')) next.restDay.wake = fd.get('restWake');
+    if (fd.get('restBed')) next.restDay.bed = fd.get('restBed');
+    const num = (k, lo, hi) => {
+      const v = Number(fd.get(k));
+      if (Number.isFinite(v) && v >= lo && v <= hi) next[k] = Math.round(v);
+    };
+    num('morningPrepMin', 0, 240);
+    num('focusMin', 15, 120);
+    num('shortBreakMin', 3, 30);
+    num('longBreakMin', 10, 60);
+    num('longBreakEvery', 2, 8);
+    num('remindBeforeMin', 1, 30);
+    num('videoBreakMin', 5, 45);
+    next.subjects = next.subjects.map((sub, i) => {
+      const quota = Number(fd.get('sub-quota-' + i));
+      return Object.assign({}, sub, {
+        name: String(fd.get('sub-name-' + i) || '').trim() || sub.name,
+        quotaMin: Number.isFinite(quota) && quota >= 0 ? quota : sub.quotaMin,
+        exam: fd.get('sub-exam-' + i) || '',
+        continuous: fd.get('sub-cont-' + i) === 'on',
+        color: fd.get('sub-color-' + i) || sub.color,
+      });
+    });
+    return next;
+  }
+
+  function applySettings(next) {
+    settings = withDefaults(next);
+    save(KEYS.settings, settings);
+    weekCache.clear();
+    renderAll();
+  }
+
+  async function openSettings() {
+    const autostart = bridge ? await bridge.getAutostart() : false;
+    $('settings-form').innerHTML = settingsFormHtml(autostart);
+    $('settings').showModal();
+  }
+  async function rerenderForm() {
+    const autostart = bridge ? await bridge.getAutostart() : false;
+    $('settings-form').innerHTML = settingsFormHtml(autostart);
+  }
+
+  // ---------- backup ----------
+  function exportBackup() {
+    const data = { app: 'StudyFlow', exportedAt: new Date().toISOString(), settings, done };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'studyflow-backup-' + S.dateKey(new Date()) + '.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function importBackup(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(reader.result);
+        if (data.app !== 'StudyFlow' || !data.settings) throw new Error('not a StudyFlow backup');
+        if (!confirm('Thay toàn bộ cài đặt và tiến độ hiện tại bằng bản sao lưu này?')) return;
+        done = data.done && typeof data.done === 'object' ? data.done : {};
+        save(KEYS.done, done);
+        applySettings(data.settings);
+        rerenderForm();
+        showToast('Đã khôi phục', 'Cài đặt và tiến độ đã được nạp lại.');
+      } catch (e) {
+        showToast('Không đọc được file', 'File này không phải bản sao lưu của StudyFlow.');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  // ---------- events ----------
+  function bindEvents() {
+    $('btn-settings').addEventListener('click', openSettings);
+    $('btn-close').addEventListener('click', () => $('settings').close());
+    $('btn-test').addEventListener('click', () => { unlockAudio(); notify('Thử nhắc giờ', 'Nếu thấy thông báo này thì nhắc giờ đang hoạt động.'); });
+    $('btn-reset').addEventListener('click', () => {
+      if (!confirm('Khôi phục toàn bộ cài đặt về mặc định? Tiến độ đã tick vẫn được giữ.')) return;
+      applySettings(S.cloneDefaults());
+      rerenderForm();
+    });
+    $('btn-export').addEventListener('click', exportBackup);
+    $('btn-import').addEventListener('click', () => $('import-file').click());
+    $('import-file').addEventListener('change', e => {
+      if (e.target.files[0]) importBackup(e.target.files[0]);
+      e.target.value = '';
+    });
+
+    const form = $('settings-form');
+    form.addEventListener('submit', e => e.preventDefault());
+    form.addEventListener('change', async e => {
+      if (e.target.id === 'autostart') {
+        const on = await bridge.setAutostart(e.target.checked);
+        e.target.checked = on;
+        return;
+      }
+      applySettings(readForm(form));
+    });
+    form.addEventListener('click', e => {
+      const removeBtn = e.target.closest('[data-remove]');
+      if (removeBtn) {
+        const next = readForm(form);
+        const removed = next.subjects.splice(Number(removeBtn.dataset.remove), 1)[0];
+        if (!confirm('Xoá môn ' + removed.name + ' khỏi lịch?')) return;
+        applySettings(next);
+        rerenderForm();
+      }
+      if (e.target.id === 'add-subject') {
+        const next = readForm(form);
+        next.subjects.push({ id: 'sub-' + Date.now(), name: 'Môn mới', note: 'Tự học', quotaMin: 30, continuous: false, exam: '', color: '#6b7a8f' });
+        applySettings(next);
+        rerenderForm();
+      }
+    });
+
+    $('btn-notify').addEventListener('click', () => {
+      unlockAudio();
+      Notification.requestPermission().then(renderHeader);
+    });
+
+    $('week').addEventListener('click', e => {
+      const pill = e.target.closest('[data-date]');
+      if (!pill) return;
+      selected = S.parseDate(pill.dataset.date);
+      renderWeek();
+      renderTimeline();
+      renderStats();
+    });
+    $('prev-week').addEventListener('click', () => { selected = S.addDays(selected, -7); renderAll(); });
+    $('next-week').addEventListener('click', () => { selected = S.addDays(selected, 7); renderAll(); });
+    $('go-today').addEventListener('click', () => { selected = clampToStart(S.midnight(new Date())); renderAll(); });
+
+    $('timeline').addEventListener('change', e => {
+      const id = e.target.dataset.id;
+      if (!id) return;
+      if (e.target.checked) done[id] = Date.now();
+      else delete done[id];
+      save(KEYS.done, done);
+      renderTimeline();
+      renderStats();
+    });
+  }
+
+  // ---------- main loop ----------
+  let lastMinute = -1;
+  let lastDayKey = S.dateKey(new Date());
+  function tick() {
+    const now = new Date();
+    renderNow();
+    checkReminders(now);
+    if (now.getMinutes() !== lastMinute) {
+      lastMinute = now.getMinutes();
+      // The app may stay open for days in the tray: follow the calendar when the date changes.
+      const key = S.dateKey(now);
+      if (key !== lastDayKey) {
+        const wasViewingToday = S.dateKey(selected) === lastDayKey;
+        lastDayKey = key;
+        if (wasViewingToday) selected = clampToStart(S.midnight(now));
+        renderAll();
+      } else {
+        renderTimeline();
+        renderHeader();
+      }
+    }
+  }
+
+  bindEvents();
+  renderAll();
+  if (bridge) bridge.appInfo().then(info => { $('app-version').textContent = 'StudyFlow v' + info.version; });
+  else $('app-version').textContent = 'StudyFlow (chế độ trình duyệt)';
+  tick();
+  setInterval(tick, 1000);
+})();

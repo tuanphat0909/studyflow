@@ -1,0 +1,291 @@
+/*
+ * StudyFlow scheduler — pure planning logic, no DOM, no Electron.
+ *
+ * Input: a date + settings. Output: the list of time blocks for that day.
+ * Times are "minutes from the plan day's midnight"; values above 1440 mean
+ * the block runs past midnight (1560 = 02:00 the next morning), so a
+ * late-night study window stays ONE continuous evening instead of two days.
+ *
+ * Loaded two ways: as a <script> in the renderer (sets window.Scheduler)
+ * and via require() in Node tests (module.exports).
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.Scheduler = api;
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
+
+  const MIN_SESSION = 25;          // a slot shorter than this is not worth starting
+  const URGENT_WINDOW_DAYS = 14;   // exams closer than this get extra time
+  const MAX_URGENCY = 2;           // on exam day a subject gets up to 2x its quota
+  const DAY_MS = 86400000;
+
+  /*
+   * Rest-day template. The reasoning behind each piece:
+   * - Wake 09:00 after a 02:00 night = 7h, paying back part of the week's sleep debt
+   *   without shifting the body clock so far that Monday 06:30 hurts.
+   * - Video courses go in the morning/early afternoon while attention is fresh.
+   * - School subjects get a weekly consolidation in the evening: retrieval practice
+   *   (testing yourself) on the whole week is what moves material into long-term memory.
+   * - A short weekly review + look at next week's plan closes the loop.
+   * - Bed at 23:30 gives 7h before Monday's 06:30 wake-up: the day exists to recover.
+   */
+  const REST_DAY_TEMPLATE = [
+    { kind: 'rest', start: '09:00', end: '09:30', label: 'Dậy · ăn sáng · vận động nhẹ' },
+    { kind: 'study', start: '09:30', end: '11:30' },
+    { kind: 'rest', start: '11:30', end: '13:30', label: 'Ăn trưa · ngủ trưa tối đa 20 phút' },
+    { kind: 'study', start: '13:30', end: '17:30' },
+    { kind: 'rest', start: '17:30', end: '19:30', label: 'Vận động · ăn tối · tự do' },
+    { kind: 'study', start: '19:30', end: '21:30', hint: 'Ôn tổng hợp tuần: tự kiểm tra, không đọc lại' },
+    { kind: 'review', start: '21:30', end: '22:00', label: 'Tổng kết tuần · xem lịch tuần sau' },
+    { kind: 'rest', start: '22:00', end: '23:30', label: 'Thư giãn, hạn chế màn hình' },
+  ];
+
+  const DEFAULTS = {
+    version: 3,
+    startDate: '2026-11-30',
+    schoolDays: [1, 2, 3, 4, 5, 6],
+    schoolStart: '07:30',
+    schoolEnd: '17:30',
+    eveningStart: '19:00',
+    eveningEnd: '02:00',
+    morningPrepMin: 60,
+    restDay: { wake: '09:00', bed: '23:30', segments: REST_DAY_TEMPLATE },
+    focusMin: 50,
+    shortBreakMin: 10,
+    longBreakMin: 25,
+    longBreakEvery: 3,
+    videoBreakMin: 15,
+    remindBeforeMin: 5,
+    subjects: [
+      { id: 'js', name: 'JavaScript', note: 'Khoá video', quotaMin: 120, continuous: true, exam: '', color: '#c9961a' },
+      { id: 'react', name: 'ReactJS', note: 'Khoá video', quotaMin: 120, continuous: true, exam: '', color: '#2f86c9' },
+      { id: 'jpd113', name: 'JPD113', note: 'Ôn bài ở trường', quotaMin: 60, continuous: false, exam: '', color: '#cc5577' },
+      { id: 'jpd123', name: 'JPD123', note: 'Ôn bài ở trường', quotaMin: 60, continuous: false, exam: '', color: '#8a5cd6' },
+      { id: 'mae101', name: 'MAE101', note: 'Ôn bài ở trường', quotaMin: 60, continuous: false, exam: '', color: '#1f9b74' },
+    ],
+  };
+
+  // ---------- time helpers ----------
+  function toMin(hhmm) {
+    const [h, m] = String(hhmm || '0:0').split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  }
+  function fmt(min) {
+    const m = ((Math.round(min) % 1440) + 1440) % 1440;
+    return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  }
+  function midnight(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+  function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+  function startOfWeek(d) {
+    const day = d.getDay(); // 0 = Sunday
+    return addDays(midnight(d), day === 0 ? -6 : 1 - day);
+  }
+  function dateKey(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function parseDate(str) {
+    if (!str) return null;
+    const [y, m, d] = str.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  function absTime(date, min) {
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, min);
+  }
+  function daysUntil(dateStr, from) {
+    const target = parseDate(dateStr);
+    if (!target) return null;
+    return Math.round((target - midnight(from)) / DAY_MS);
+  }
+
+  // ---------- derived settings ----------
+  function isSchoolDay(date, s) { return s.schoolDays.includes(date.getDay()); }
+
+  // An end time earlier than the start (02:00 after 19:00) means "after midnight".
+  function eveningEndAbs(s) {
+    const start = toMin(s.eveningStart);
+    let end = toMin(s.eveningEnd);
+    if (end <= start) end += 1440;
+    return end;
+  }
+  function restBedAbs(s) {
+    let bed = toMin(s.restDay.bed);
+    if (bed < 12 * 60) bed += 1440; // a bedtime like 00:30 belongs to the same evening
+    return bed;
+  }
+  function wakeOn(date, s) {
+    return isSchoolDay(date, s) ? toMin(s.schoolStart) - s.morningPrepMin : toMin(s.restDay.wake);
+  }
+  function bedOn(date, s) {
+    return isSchoolDay(date, s) ? eveningEndAbs(s) : restBedAbs(s);
+  }
+  // Minutes of sleep on the night after `date`.
+  function sleepAfter(date, s) {
+    return 1440 + wakeOn(addDays(date, 1), s) - bedOn(date, s);
+  }
+  // Shortest night of a typical week: what the warning banner reports.
+  function shortestSleep(s) {
+    const monday = startOfWeek(new Date());
+    let min = Infinity;
+    for (let i = 0; i < 7; i++) min = Math.min(min, sleepAfter(addDays(monday, i), s));
+    return min;
+  }
+
+  // 1.0 normally, rising linearly to MAX_URGENCY on the day of the exam.
+  function urgency(subject, date) {
+    const d = daysUntil(subject.exam, date);
+    if (d === null || d < 0 || d > URGENT_WINDOW_DAYS) return 1;
+    return 1 + (MAX_URGENCY - 1) * (URGENT_WINDOW_DAYS - d) / URGENT_WINDOW_DAYS;
+  }
+
+  // ---------- layout: where study slots and breaks go ----------
+  /*
+   * `pending` lists "continuous" subjects (video courses) not yet placed today.
+   * They cannot be split, so each takes one block of its full quota, placed
+   * first in the first window long enough for it. Whatever time is left in
+   * the window is filled with normal focus/break sessions.
+   */
+  function fillWindow(blocks, start, end, s, pending, hint) {
+    let cursor = start;
+    for (let i = 0; i < pending.length;) {
+      const sub = pending[i];
+      const len = Number(sub.quotaMin);
+      if (end - cursor < len) { i++; continue; }
+      blocks.push({ type: 'study', continuous: true, subjectId: sub.id, start: cursor, end: cursor + len });
+      cursor += len;
+      pending.splice(i, 1);
+      if (end - (cursor + s.videoBreakMin) >= MIN_SESSION) {
+        blocks.push({ type: 'break', long: true, start: cursor, end: cursor + s.videoBreakMin });
+        cursor += s.videoBreakMin;
+      }
+    }
+
+    let sessions = 0;
+    while (end - cursor >= MIN_SESSION) {
+      const len = Math.min(s.focusMin, end - cursor);
+      const block = { type: 'study', start: cursor, end: cursor + len };
+      if (hint) block.hint = hint;
+      blocks.push(block);
+      cursor += len;
+      sessions++;
+      const isLong = sessions % s.longBreakEvery === 0;
+      const brk = isLong ? s.longBreakMin : s.shortBreakMin;
+      if (end - (cursor + brk) < MIN_SESSION) break; // no room for another session after the break
+      blocks.push({ type: 'break', long: isLong, start: cursor, end: cursor + brk });
+      cursor += brk;
+    }
+  }
+
+  function schoolDayLayout(s, pending) {
+    const blocks = [];
+    const ss = toMin(s.schoolStart);
+    const se = toMin(s.schoolEnd);
+    const eveStart = toMin(s.eveningStart);
+    blocks.push({ type: 'school', start: ss, end: se });
+    if (eveStart > se) blocks.push({ type: 'rest', label: 'Về nhà · ăn tối · tắm', start: se, end: eveStart });
+    fillWindow(blocks, Math.max(eveStart, se), eveningEndAbs(s), s, pending);
+    return blocks;
+  }
+
+  function restDayLayout(s, pending) {
+    const blocks = [];
+    const wake = toMin(s.restDay.wake);
+    const bed = restBedAbs(s);
+    for (const seg of s.restDay.segments) {
+      // Clamp the template to the chosen wake/bed times so changing them never overlaps sleep.
+      const start = Math.max(toMin(seg.start), wake);
+      const end = Math.min(toMin(seg.end), bed);
+      if (end <= start) continue;
+      if (seg.kind === 'study') fillWindow(blocks, start, end, s, pending, seg.hint);
+      else blocks.push({ type: seg.kind, label: seg.label, start, end });
+    }
+    return blocks;
+  }
+
+  function dayLayout(date, s) {
+    const pending = s.subjects.filter(x => x.continuous && Number(x.quotaMin) > 0);
+    const blocks = isSchoolDay(date, s) ? schoolDayLayout(s, pending) : restDayLayout(s, pending);
+    const bed = bedOn(date, s);
+    blocks.push({ type: 'sleep', start: bed, end: 1440 + wakeOn(addDays(date, 1), s) });
+    // Anything still pending did not fit in any window today: report it instead of hiding it.
+    return { blocks, unplaced: pending.map(x => x.name) };
+  }
+
+  // ---------- assignment: which subject goes in which slot ----------
+  /*
+   * Non-continuous subjects share the remaining slots by RATIO of their daily
+   * quota (60/60/60 = equal thirds). Exams within two weeks multiply a
+   * subject's quota, so it takes time from the others instead of extending
+   * the day. Slots are filled greedily: each goes to the subject with the most
+   * minutes still owed, never the same subject twice in a row.
+   *
+   * `carry` holds minutes a subject was under- or over-served on earlier days
+   * of the same week. Without it, rounding to whole sessions favours the same
+   * subject every day and the week drifts out of balance.
+   */
+  function assignDay(blocks, date, s, carry) {
+    const active = s.subjects.filter(x => Number(x.quotaMin) > 0 && !x.continuous);
+    const slots = blocks.filter(b => b.type === 'study' && !b.continuous);
+    const capacity = slots.reduce((a, b) => a + (b.end - b.start), 0);
+    const weighted = active.map(sub => ({ sub, w: sub.quotaMin * urgency(sub, date) }));
+    const totalW = weighted.reduce((a, x) => a + x.w, 0);
+    const owed = {};
+    weighted.forEach(x => {
+      owed[x.sub.id] = (totalW ? capacity * x.w / totalW : 0) + (carry[x.sub.id] || 0);
+    });
+
+    let last = null;
+    for (const slot of slots) {
+      let pick = null;
+      for (const x of weighted) {
+        if (x.sub.id === last && weighted.length > 1) continue;
+        if (!pick || owed[x.sub.id] > owed[pick.sub.id]) pick = x;
+      }
+      if (!pick) break;
+      slot.subjectId = pick.sub.id;
+      owed[pick.sub.id] -= slot.end - slot.start;
+      last = pick.sub.id;
+    }
+    Object.keys(owed).forEach(id => { carry[id] = owed[id]; });
+    return capacity;
+  }
+
+  function buildDay(date, s, carry) {
+    const day = midnight(date);
+    const key = dateKey(day);
+    const start = parseDate(s.startDate);
+    const base = { date: day, key, isSchool: isSchoolDay(day, s) };
+    if (start && day < start) return Object.assign(base, { beforeStart: true, blocks: [], capacity: 0, unplaced: [] });
+    const { blocks, unplaced } = dayLayout(day, s);
+    const capacity = assignDay(blocks, day, s, carry);
+    // Study ids are "date:subject:nth" rather than a start time, so a session marked
+    // done stays done when the user later shifts the evening by half an hour.
+    const seen = {};
+    blocks.forEach(b => {
+      if (b.type === 'study') {
+        seen[b.subjectId] = (seen[b.subjectId] || 0) + 1;
+        b.id = key + ':' + b.subjectId + ':' + seen[b.subjectId];
+      } else {
+        b.id = key + '@' + b.type + '@' + b.start;
+      }
+    });
+    return Object.assign(base, { beforeStart: false, blocks, capacity, unplaced });
+  }
+
+  function buildWeek(anyDate, s) {
+    const monday = startOfWeek(anyDate);
+    const carry = {}; // shared across the week's days, reset every Monday
+    const days = [];
+    for (let i = 0; i < 7; i++) days.push(buildDay(addDays(monday, i), s, carry));
+    return days;
+  }
+
+  function cloneDefaults() { return JSON.parse(JSON.stringify(DEFAULTS)); }
+
+  return {
+    DEFAULTS, cloneDefaults, MIN_SESSION,
+    toMin, fmt, midnight, addDays, startOfWeek, dateKey, parseDate, absTime, daysUntil,
+    isSchoolDay, eveningEndAbs, wakeOn, bedOn, sleepAfter, shortestSleep, urgency, buildWeek,
+  };
+});
