@@ -270,3 +270,7 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .plan-preview time { font-weight: 600; font-variant-numeric: tabular-nums; }
 .settings-form .foot-group { flex-wrap: wrap; margin-bottom: 8px; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
+.banner.missed { display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--text); }
+.banner.missed[hidden] { display: none; }
+.banner.missed .foot-group { flex-shrink: 0; }
