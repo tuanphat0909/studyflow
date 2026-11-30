@@ -103,7 +103,7 @@
       if (p.kind === 'vocab') out.push({ key, part: p, icon: '語', name: 'Từ vựng', detail: p.cardIds.length + ' từ', minutes: Math.max(10, Math.round(p.cardIds.length * 1.5)) });
       else if (p.kind === 'kanji') out.push({ key, part: p, icon: '漢', name: 'Kanji', detail: p.cardIds.length + ' chữ', minutes: Math.max(8, p.cardIds.length * 2) });
       else if (p.kind === 'grammar') out.push({ key, part: p, icon: '文', name: 'Ngữ pháp', detail: titleOf(p.ref), minutes: 20 });
-      else if (p.kind === 'topic') out.push({ key, part: p, icon: '∑', name: 'Dạng bài', detail: titleOf(p.ref), minutes: 45 });
+      else if (p.kind === 'topic') out.push({ key, part: p, icon: '∑', name: p.extra ? 'Ôn thêm' : 'Dạng bài', detail: titleOf(p.ref), minutes: 45 });
       else if (p.kind === 'mixed') out.push({ key, part: p, icon: '∑', name: 'Luyện tổng hợp', detail: p.refs.length + ' dạng đã học', minutes: 45 });
       else if (p.kind === 'review') out.push({ key, part: p, icon: '↺', name: 'Ôn tập tổng hợp', detail: 'tự kiểm tra lại toàn bộ', minutes: 50 });
       else if (p.kind === 'light') out.push({ key, part: p, icon: '↺', name: 'Ôn nhẹ', detail: 'lật lại từ/dạng đã học', minutes: 15 });

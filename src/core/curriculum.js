@@ -101,11 +101,21 @@
     const warnings = [];
     const reviewDays = Math.min((options && options.reviewDays) || 0, Math.max(0, dates.length - 1));
     const contentCount = dates.length - reviewDays;
-    const items = curriculum.items || [];
+    // Extra items (beyond the core course, studied "if there is time") never squeeze the
+    // main plan: they go on the review days at the end, one per day, next to the review.
+    const items = (curriculum.items || []).filter(i => !i.extra);
+    const extras = (curriculum.items || []).filter(i => i.extra);
     const content = contentCount <= 0 ? [] : curriculum.type === 'problem'
       ? planProblems(items, contentCount, warnings)
       : planLanguage(items, contentCount, warnings);
     const days = content.concat(Array.from({ length: reviewDays }, () => ({ parts: [{ kind: 'review' }] })));
+    if (extras.length && days.length) {
+      const hosts = reviewDays ? days.slice(days.length - reviewDays) : [days[days.length - 1]];
+      extras.forEach((x, k) => {
+        const host = hosts[Math.min(k, hosts.length - 1)];
+        host.parts.unshift({ kind: 'topic', lesson: x.lesson, ref: x.id, extra: true });
+      });
+    }
 
     days.forEach((day, i) => {
       day.date = dates[i];
@@ -128,7 +138,7 @@
       if (p.kind === 'vocab') bits.push(p.cardIds.length + ' từ mới');
       else if (p.kind === 'kanji') bits.push(p.cardIds.length + ' chữ Kanji');
       else if (p.kind === 'grammar') bits.push(titleOf(p.ref));
-      else if (p.kind === 'topic') bits.push('Dạng: ' + titleOf(p.ref));
+      else if (p.kind === 'topic') bits.push((p.extra ? 'Ôn thêm: ' : 'Dạng: ') + titleOf(p.ref));
       else if (p.kind === 'mixed') bits.push('Luyện tổng hợp ' + p.refs.length + ' dạng');
       else if (p.kind === 'review') bits.push('Ôn tập tổng hợp');
     });

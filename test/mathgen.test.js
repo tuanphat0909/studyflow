@@ -8,8 +8,8 @@ const K = require('../src/core/check.js');
 // Seeded random so a failure can be reproduced.
 function seeded(seed) { let s = seed; return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }; }
 
-test('generators exist for all 20 MAE101 problem types', () => {
-  assert.equal(M.topics.length, 20);
+test('generators exist for all 22 MAE101 problem types', () => {
+  assert.equal(M.topics.length, 22);
 });
 
 for (const topic of M.topics) {

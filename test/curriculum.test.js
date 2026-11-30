@@ -106,3 +106,16 @@ test('short sessions shrink the test but never below 5 minutes', () => {
   assert.equal(out.reduce((a, s) => a + s.minutes, 0), 20);
   assert.ok(out.find(s => s.key === 'test').minutes >= 5);
 });
+
+test('extra topics never squeeze the main plan: they go on the review days at the end', () => {
+  const topics = Array.from({ length: 4 }, (_, i) => ({ id: 't' + i, kind: 'topic', lesson: 'Ch1' }));
+  const extras = [{ id: 'x1', kind: 'topic', lesson: 'Extra', extra: true }, { id: 'x2', kind: 'topic', lesson: 'Extra', extra: true }];
+  const dates = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6'];
+  const plan = C.planDays({ type: 'problem', items: topics.concat(extras) }, dates, { reviewDays: 2 });
+  const refsOn = i => plan.days[i].parts.map(p => p.ref).filter(Boolean);
+  assert.deepEqual([0, 1, 2, 3].map(refsOn), [['t0'], ['t1'], ['t2'], ['t3']]);
+  assert.deepEqual(refsOn(4), ['x1']);
+  assert.deepEqual(refsOn(5), ['x2']);
+  assert.ok(plan.days[4].parts.some(p => p.kind === 'review'));
+  assert.match(C.dayLabel(plan.days[4], id => id), /^Ôn thêm: x1/);
+});
