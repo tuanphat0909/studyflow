@@ -403,13 +403,11 @@
       const check = b.type === 'study'
         ? '<label class="check" title="Đánh dấu đã học xong"><input type="checkbox" data-id="' + esc(b.id) + '"' + (done[b.id] ? ' checked' : '') + '><span></span></label>'
         : '';
-      // A session whose subject has a study pack gets a one-click way into practice on that lesson.
+      // A session with a lesson plan opens that day's lesson. No free practice: study follows the plan.
       const hasLesson = b.type === 'study' && lessonPlans[b.subjectId] && lessonPlans[b.subjectId].plan[day.key];
       const practice = hasLesson
         ? '<button type="button" class="practice-btn" data-lesson="' + esc(b.subjectId) + '" data-date="' + esc(day.key) + '">Vào học</button>'
-        : b.type === 'study' && !b.prep && packSubjects.has(b.subjectId)
-          ? '<button type="button" class="practice-btn" data-practice="' + esc(b.subjectId) + '" data-tag="' + esc(window.Planner.tagFromText(goalFor(b))) + '">Ôn tập</button>'
-          : '';
+        : '';
       return '<li class="' + cls.join(' ') + '" style="--c:' + blockColor(b) + '">' +
         '<time>' + S.fmt(b.start) + '<span>' + S.fmt(b.end) + '</span></time>' +
         '<i class="bar"></i>' +
@@ -613,7 +611,7 @@
       return '<div class="stat" style="--c:' + esc(sub.color) + '">' +
         '<div class="stat-head">' + subjectEmoji(id) + '<strong>' + esc(sub.name) + (r.label ? ' · ' + esc(r.label) : '') + '</strong>' +
         '<span title="Đã học / tổng">' + r.learned + '/' + r.total + '</span>' +
-        '<button type="button" class="practice-btn" data-practice="' + esc(id) + '" data-tag="' + esc(r.deck) + '">Ôn</button></div>' +
+        '</div>' +
         '<div class="progress"><span style="width:' + pct + '%"></span></div></div>';
     }).join('');
   }

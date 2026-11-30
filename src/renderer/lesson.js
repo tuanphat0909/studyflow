@@ -91,8 +91,30 @@
       '<span class="muted small">Buổi ' + (i + 1) + '/' + dates.length + '</span>' +
       '<button type="button" class="btn ghost small" data-go="' + esc(dates[i + 1] || '') + '"' + (i >= 0 && i < dates.length - 1 ? '' : ' disabled') + '>Buổi sau ›</button>' +
       (date !== todayKey() && plan[todayKey()] ? '<button type="button" class="btn small" data-go="' + todayKey() + '">Hôm nay</button>' : '');
-    $('lesson-actions').innerHTML = bridge && curriculum.type !== 'pe'
-      ? '<button type="button" class="btn ghost" data-act="practice">Ôn tự do (thẻ, sổ lỗi)</button>' : '';
+    // No free practice here: everything is studied through the plan (user's choice).
+    $('lesson-actions').innerHTML = '';
+  }
+
+  // Vocabulary learned up to (and including) a lesson: what conjugation drills may use.
+  function cardsUpTo(lesson) {
+    const order = [];
+    (curriculum.items || []).forEach(i => { if (i.lesson && !order.includes(i.lesson)) order.push(i.lesson); });
+    const upto = order.indexOf(lesson);
+    return cards.filter(c => !c.tags.includes('Kanji') && (upto < 0 || order.indexOf(c.tags[0]) <= upto));
+  }
+  // Exercises generated from example sentences: no repeats, and a cap per kind so one sentence
+  // is not asked five times in slightly different clothes.
+  function cappedGenerated(list) {
+    const caps = { cloze: 4, pick: 3, listen: 2, word: 3 };
+    const seen = new Set();
+    const count = {};
+    return list.filter(x => {
+      const k = x.kind || x.type;
+      if (seen.has(x.q + '|' + (x.audio || ''))) return false;
+      if ((count[k] = (count[k] || 0) + 1) > (caps[k] || 3)) return false;
+      seen.add(x.q + '|' + (x.audio || ''));
+      return true;
+    });
   }
 
   // ---------- sections of the day ----------
@@ -502,10 +524,15 @@
       // Authored exercises first, then many generated from the examples (cloze on the grammar,
       // pick the sentence, listen, word in context), so one point is practised in many ways.
       const lessonCards = cards.filter(c => c.tags[0] === g.lesson);
-      const generated = Dr.shuffle(Dr.fromExamples(g, lessonCards.length >= 4 ? lessonCards : cards, sameLesson));
+      const generated = cappedGenerated(Dr.shuffle(Dr.fromExamples(g, lessonCards.length >= 4 ? lessonCards : cards, sameLesson)));
+      // Easy → hard: conjugate a given word, recall the word from its meaning and conjugate it,
+      // the authored exercises, traps, whole predicate in a real sentence, then sentence drills.
+      const conj = g.drill && window.Conj ? window.Conj.drills(g.drill, cardsUpTo(g.lesson), examples) : [];
+      const byLevel = n => conj.filter(x => x.level === n);
+      const ordered = byLevel(1).concat(byLevel(2), g.exercises || [], byLevel(3), byLevel(4), generated);
       const startExercises = () => {
         $('ex-head').hidden = false; $('exercises').hidden = false; $('ex-gate').innerHTML = '';
-        exerciseBlock((g.exercises || []).concat(generated), states => {
+        exerciseBlock(ordered, states => {
           if (!progress().done[key]) { markDone(key); toast('Xong phần ngữ pháp', states.filter(s => s.result).length + '/' + states.length + ' câu đúng. Thử thêm Sắp xếp câu để nhớ trật tự từ.'); }
         });
       };
@@ -759,11 +786,19 @@
       if (!g || !(g.examples || []).length) return [];
       const lessonCards = cards.filter(c => c.tags[0] === g.lesson && !c.tags.includes('Kanji'));
       const others = curriculum.items.filter(i => i.kind === 'grammar' && i.lesson === g.lesson && i.id !== g.id).flatMap(i => i.examples || []);
-      return shuffle(Dr.fromExamples(g, lessonCards.length >= 4 ? lessonCards : cards, others)).slice(0, 1);
+      return shuffle(Dr.fromExamples(g, lessonCards.length >= 4 ? lessonCards : cards, others)).slice(0, 2);
+    };
+    // Grammar weighs as much as vocabulary: points that conjugate add recall + trap + sentence
+    // questions (fast if the rule is really known, revealing if not).
+    const grammarDrills = id => {
+      const g = itemById(id);
+      if (!g || !g.drill || !window.Conj) return [];
+      const all = window.Conj.drills(Object.assign({}, g.drill, { counts: { l1: 0, l2: 2, l3: 1, l4: 2 } }), cardsUpTo(g.lesson), g.examples || []);
+      return all.filter(x => x.level >= 2);
     };
     day.parts.forEach(p => {
       if (p.cardIds) p.cardIds.forEach(id => { const q = vocabQ(id, p.kind === 'kanji'); if (q) qs.push(q); });
-      if (p.kind === 'grammar') qs.push(...fromItem(p.ref, 2), ...generatedFor(p.ref));
+      if (p.kind === 'grammar') qs.push(...fromItem(p.ref, 2), ...generatedFor(p.ref), ...grammarDrills(p.ref));
       if (p.kind === 'topic') qs.push(...fromItem(p.ref, 2), ...(window.MathGen ? window.MathGen.generate(p.ref, 1) : []));
     });
     (day.testFrom ? day.testFrom.previous : []).forEach(ref => {
