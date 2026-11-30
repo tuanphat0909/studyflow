@@ -482,7 +482,7 @@
     return '<div class="exercise">' + body + checkBtn + feedback + '</div>';
   }
   function answerText(ex) {
-    if (ex.type === 'cloze') return K.parseCloze(ex.q).blanks.map(b => b[0]).join(' / ');
+    if (ex.type === 'cloze') return K.parseCloze(ex.q).blanks.map(b => b[0] || '(để trống)').join(' / ');
     if (ex.type === 'choice' || ex.type === 'listen') return ex.options[ex.answer];
     if (ex.type === 'number') return ex.display || String(ex.value);
     return (ex.accept || [])[0] || '';
@@ -626,7 +626,10 @@
       // traps, B = only the Vietnamese sentence (recall the word and conjugate), then the rest.
       const conj = g.drill && window.Conj ? window.Conj.sentenceDrills(g.drill, cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { show: c => inExercise(c, g.lesson) }) : [];
       const byLevel = n => conj.filter(x => x.level === n);
-      const ordered = byLevel(1).concat(g.exercises || [], byLevel(3), byLevel(4), generated);
+      // Adjective + noun: the whole adjective is written, fill only the slot (な or nothing).
+      const slots = g.drill && (g.drill.forms || []).includes('noun') && window.Conj
+        ? window.Conj.slotDrills(cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { max: 8 }) : [];
+      const ordered = byLevel(1).concat(slots, g.exercises || [], byLevel(3), byLevel(4), generated);
       const startExercises = () => {
         $('ex-head').hidden = false; $('exercises').hidden = false; $('ex-gate').innerHTML = '';
         exerciseBlock(ordered, states => {
@@ -891,7 +894,8 @@
     const grammarDrills = id => {
       const g = itemById(id);
       if (!g || !g.drill || !window.Conj) return [];
-      return window.Conj.sentenceDrills(Object.assign({}, g.drill, { sentenceCounts: { a: 2, b: 2, traps: 1 } }), cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { show: c => inExercise(c, g.lesson) });
+      const slots = (g.drill.forms || []).includes('noun') ? window.Conj.slotDrills(cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { max: 3 }) : [];
+      return slots.concat(window.Conj.sentenceDrills(Object.assign({}, g.drill, { sentenceCounts: { a: 2, b: 2, traps: 1 } }), cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { show: c => inExercise(c, g.lesson) }));
     };
     day.parts.forEach(p => {
       if (p.cardIds) p.cardIds.forEach(id => { const q = vocabQ(id, p.kind === 'kanji'); if (q) qs.push(q); });

@@ -133,3 +133,21 @@ test('sentence drills: A gives the word and form, B gives only Vietnamese; answe
     assert.ok(c.blanks.every(b => K.checkText(b[0], b)), x.q);
   });
 });
+
+test('slotDrills: whole adjective written, only the slot before the noun is blank', () => {
+  const K = require('../src/core/check.js');
+  const pool = [
+    { id: 'f', front: 'ふるい', reading: '', back: 'Cũ' },
+    { id: 's', front: 'しずか（な）', reading: '', back: 'Yên tĩnh' },
+  ];
+  const sents = [['ふるい おてらです。', 'Là ngôi chùa cổ.'], ['しずかな まちです。', 'Là thành phố yên tĩnh.'], ['この まちは しずかです。', '']];
+  const list = C.slotDrills(pool, sents, () => 0.3);
+  const qs = list.map(x => x.q).sort();
+  assert.deepEqual(qs, ['しずか {な} まちです。', 'ふるい {} おてらです。']);
+  const i = K.parseCloze(list.find(x => x.q.startsWith('ふるい')).q).blanks[0];
+  assert.equal(K.checkText('', i), true, 'empty is right for an い-adjective');
+  assert.equal(K.checkText('な', i), false, 'な is wrong for an い-adjective');
+  const na = K.parseCloze(list.find(x => x.q.startsWith('しずか')).q).blanks[0];
+  assert.equal(K.checkText('な', na), true);
+  assert.equal(K.checkText('', na), false);
+});

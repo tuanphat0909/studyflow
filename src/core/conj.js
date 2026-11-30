@@ -296,6 +296,9 @@
       if ((perWord[w] = (perWord[w] || 0) + 1) > 2) return;
       const pred = kindOf(hit.card) === 'verb' ? PRED_VERB : PRED_ADJ;
       // B: the sentence is already in one of the lesson's forms
+      // "Before a noun" is practised by slotDrills (adjective written, fill the slot): typing
+      // the same い-adjective back would practise nothing.
+      if (hit.form === 'noun') return;
       if (cfg.forms.includes(hit.form) && vi && B.length < counts.b) {
         B.push({ type: 'cloze', level: 4, q: blankAll(jp, hit.text, withKanji(hit.card, conjugate(hit.card, hit.form))),
           vi: '「' + vi + '」 — điền từ đúng nghĩa và chia đúng dạng.' });
@@ -307,7 +310,7 @@
       const turnable = pred.includes(hit.form) && !/……/.test(jp) && jp.trim().replace(/[。？?]$/, '').endsWith(hit.text.replace(/ /g, ' ')) ;
       const goals = cfg.forms.filter(f => pred.includes(f));
       if (!target && turnable && goals.length) target = goals[Math.floor(random() * goals.length)];
-      if (!target) return;
+      if (!target || target === 'noun') return;
       const ans = withKanji(hit.card, conjugate(hit.card, target));
       A.push({ type: 'cloze', level: 1, q: blankAll(jp, hit.text, ans), vi: 'Dùng: ' + show(hit.card) + ' · chia ' + labelOf(hit.card, target) + (target === hit.form && vi ? ' — ' + vi : '') });
     });
@@ -326,5 +329,50 @@
     return A.concat(T, B).filter(x => { if (seenQ.has(x.q)) return false; seenQ.add(x.q); return true; });
   }
 
-  return { kindOf, kana, strip, conjugate, teForm, group, traps, drills, sentenceDrills, LABELS, ADJ_FORMS, VERB_FORMS, VERB_LABEL_TE };
+  /*
+   * "Adjective before a noun": the WHOLE adjective is written, the blank is the slot between it
+   * and the noun. い-adjective: nothing goes there (empty + Enter is right, な is wrong);
+   * な-adjective: な. This is exactly the rule of the point, without retyping the word.
+   * From the sentences learned so far; i and na alternate so both cases are practised.
+   */
+  const SLOT_EDGE = '(^|[\\s、。「」…])';
+  const NOUN_START = '(?=[ぁ-ゖァ-ヺー一-鿿々])';
+  function slotDrills(pool, sentences, rnd, opts) {
+    const random = rnd || Math.random;
+    const max = (opts && opts.max) || 6;
+    const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const words = [];
+    pool.filter(c => ['i', 'na'].includes(kindOf(c))).forEach(card => {
+      const kind = kindOf(card);
+      [kana(card), strip(card.front).replace(/（な）|\(な\)/, '')].filter(Boolean).forEach(w => {
+        if (!words.some(x => x.w === w)) words.push({ w, kind });
+      });
+    });
+    words.sort((a, b) => b.w.length - a.w.length);
+    const found = { i: [], na: [] };
+    const seen = new Set();
+    shuffled(sentences || [], random).forEach(([jp, vi]) => {
+      if (!jp || seen.has(jp)) return;
+      for (const { w, kind } of words) {
+        // い: "ふるい おてら" (a space, then the noun). な: "しずかな まち" / "しずかなまち".
+        const re = new RegExp(SLOT_EDGE + esc(w) + (kind === 'na' ? 'な\\s*' : '\\s+') + NOUN_START);
+        const m = jp.match(re);
+        if (!m || /^で[すし]/.test(jp.slice(m.index + m[0].length))) continue;
+        seen.add(jp);
+        const start = m.index + m[1].length;
+        const q = jp.slice(0, start) + w + ' {' + (kind === 'na' ? 'な' : '') + '} ' + jp.slice(m.index + m[0].length);
+        found[kind].push({ type: 'cloze', level: 2, kind: 'slot', q,
+          vi: 'Giữa tính từ và danh từ cần thêm gì? Không cần thì để trống rồi bấm Enter.' + (vi ? ' — ' + vi : '') });
+        return;
+      }
+    });
+    const out = [];
+    for (let k = 0; out.length < max && (k < found.i.length || k < found.na.length); k++) {
+      if (found.i[k]) out.push(found.i[k]);
+      if (found.na[k] && out.length < max) out.push(found.na[k]);
+    }
+    return out;
+  }
+
+  return { kindOf, kana, strip, conjugate, teForm, group, traps, drills, sentenceDrills, slotDrills, LABELS, ADJ_FORMS, VERB_FORMS, VERB_LABEL_TE };
 });
