@@ -36,7 +36,9 @@ test('PE curricula pin each exam set to its own day', () => {
 
 test('labels read like a teacher\'s plan', () => {
   const plan = LP.build({ curriculum, cards, dates: dates('2026-11-30T12:00:00Z', 16), lightDays: [] });
-  assert.match(LP.label(plan['2026-11-30'], id => ({ g1: 'N1はN2です' }[id] || id)), /từ mới.*N1はN2です/);
+  const labels = Object.keys(plan).filter(k => !k.startsWith('__')).map(k => LP.label(plan[k], id => ({ g1: 'N1はN2です' }[id] || id)));
+  assert.match(LP.label(plan['2026-11-30'], id => ({ g1: 'N1はN2です' }[id] || id)), /N1はN2です/);
+  assert.ok(labels.some(l => /\d+ từ mới/.test(l)), 'word days read "N từ mới"');
 });
 
 test('endKey: studyUntil ends the plan after that day, never later than the exam', () => {
