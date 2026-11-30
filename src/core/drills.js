@@ -240,8 +240,8 @@
         out.push(pickQuestion(e, cards, sentencePool, 'pick'));
         out.push(pickQuestion(e, cards, sentencePool, 'listen'));
       }
-      const w = vocabInSentence(e, cards);
-      if (w) out.push(w);
+      // No "what does this word mean" item here: these exercises practise grammar only
+      // (vocabulary has its own section and its own test questions).
     });
     return out;
   }

@@ -90,7 +90,8 @@ test('fromExamples produces several exercise types per sentence', () => {
   const cards = [{ id: 'a', front: 'がくせい', reading: '', back: 'Học sinh' }, { id: 'b', front: 'せんせい', reading: '', back: 'Giáo viên' }, { id: 'c', front: 'ほん', reading: '', back: 'Sách' }, { id: 'd', front: 'ペン', reading: '', back: 'Bút' }];
   const list = D.fromExamples(g, cards, []);
   const types = new Set(list.map(x => x.kind));
-  for (const k of ['cloze', 'pick', 'listen', 'word']) assert.ok(types.has(k), 'missing ' + k);
+  for (const k of ['cloze', 'pick', 'listen']) assert.ok(types.has(k), 'missing ' + k);
+  assert.ok(!types.has('word'), 'grammar exercises must not ask word meanings');
   assert.ok(list.length >= 12, 'only ' + list.length);
 });
 
