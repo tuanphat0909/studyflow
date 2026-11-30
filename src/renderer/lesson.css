@@ -11,7 +11,8 @@
 .section-btn:hover { border-color: var(--accent); }
 .section-btn.done { opacity: .7; }
 .section-btn.done .sec-meta { color: var(--accent); font-weight: 600; }
-.sec-icon { width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; background: var(--surface); font-size: 20px; font-weight: 700; }
+.sec-icon { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; background: var(--accent-soft); }
+.sec-icon .emo { width: 34px; height: 34px; margin: 0; }
 .sec-text { display: flex; flex-direction: column; min-width: 0; }
 .sec-text span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .sec-meta { font-size: 13px; color: var(--muted); white-space: nowrap; }

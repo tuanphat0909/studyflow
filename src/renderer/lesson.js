@@ -100,19 +100,19 @@
     const out = [];
     day.parts.forEach((p, i) => {
       const key = 'p' + i;
-      if (p.kind === 'vocab') out.push({ key, part: p, icon: '語', name: 'Từ vựng', detail: p.cardIds.length + ' từ', minutes: Math.max(10, Math.round(p.cardIds.length * 1.5)) });
-      else if (p.kind === 'kanji') out.push({ key, part: p, icon: '漢', name: 'Kanji', detail: p.cardIds.length + ' chữ', minutes: Math.max(8, p.cardIds.length * 2) });
-      else if (p.kind === 'grammar') out.push({ key, part: p, icon: '文', name: 'Ngữ pháp', detail: titleOf(p.ref), minutes: 20 });
-      else if (p.kind === 'topic') out.push({ key, part: p, icon: '∑', name: p.extra ? 'Ôn thêm' : 'Dạng bài', detail: titleOf(p.ref), minutes: 45 });
-      else if (p.kind === 'mixed') out.push({ key, part: p, icon: '∑', name: 'Luyện tổng hợp', detail: p.refs.length + ' dạng đã học', minutes: 45 });
-      else if (p.kind === 'review') out.push({ key, part: p, icon: '↺', name: 'Ôn tập tổng hợp', detail: 'tự kiểm tra lại toàn bộ', minutes: 50 });
-      else if (p.kind === 'light') out.push({ key, part: p, icon: '↺', name: 'Ôn nhẹ', detail: 'lật lại từ/dạng đã học', minutes: 15 });
-      else if (p.kind === 'mock') out.push({ key, part: p, icon: '⏱', name: 'Đề thử tổng hợp', detail: 'bấm giờ, như thi thật', minutes: 60 });
-      else if (p.kind === 'correction') out.push({ key, part: p, icon: '✎', name: 'Chữa đề + Sổ lỗi sai', detail: 'ôn đúng chỗ sai', minutes: 50 });
-      else if (p.kind === 'eve') out.push({ key, part: p, icon: '☾', name: 'Trước ngày thi', detail: 'chỉ đọc lỗi hay sai', minutes: 30 });
-      else if (p.kind === 'pe') out.push({ key, part: p, icon: '</>', name: 'Giáo án đề PE', detail: titleOf(p.ref), minutes: 60 });
+      if (p.kind === 'vocab') out.push({ key, part: p, icon: 'speech', name: 'Từ vựng', detail: p.cardIds.length + ' từ', minutes: Math.max(10, Math.round(p.cardIds.length * 1.5)) });
+      else if (p.kind === 'kanji') out.push({ key, part: p, icon: 'pencil', name: 'Kanji', detail: p.cardIds.length + ' chữ', minutes: Math.max(8, p.cardIds.length * 2) });
+      else if (p.kind === 'grammar') out.push({ key, part: p, icon: 'books', name: 'Ngữ pháp', detail: titleOf(p.ref), minutes: 20 });
+      else if (p.kind === 'topic') out.push({ key, part: p, icon: 'ruler', name: p.extra ? 'Ôn thêm' : 'Dạng bài', detail: titleOf(p.ref), minutes: 45 });
+      else if (p.kind === 'mixed') out.push({ key, part: p, icon: 'ruler', name: 'Luyện tổng hợp', detail: p.refs.length + ' dạng đã học', minutes: 45 });
+      else if (p.kind === 'review') out.push({ key, part: p, icon: 'brain', name: 'Ôn tập tổng hợp', detail: 'tự kiểm tra lại toàn bộ', minutes: 50 });
+      else if (p.kind === 'light') out.push({ key, part: p, icon: 'brain', name: 'Ôn nhẹ', detail: 'lật lại từ/dạng đã học', minutes: 15 });
+      else if (p.kind === 'mock') out.push({ key, part: p, icon: 'alarm', name: 'Đề thử tổng hợp', detail: 'bấm giờ, như thi thật', minutes: 60 });
+      else if (p.kind === 'correction') out.push({ key, part: p, icon: 'pencil', name: 'Chữa đề + Sổ lỗi sai', detail: 'ôn đúng chỗ sai', minutes: 50 });
+      else if (p.kind === 'eve') out.push({ key, part: p, icon: 'moon', name: 'Trước ngày thi', detail: 'chỉ đọc lỗi hay sai', minutes: 30 });
+      else if (p.kind === 'pe') out.push({ key, part: p, icon: 'laptop', name: 'Giáo án đề PE', detail: titleOf(p.ref), minutes: 60 });
     });
-    if (day.phase === 'learn') out.push({ key: 'test', part: { kind: 'test' }, icon: '✓', name: 'Kiểm tra cuối buổi', detail: 'bấm giờ', minutes: 15, fixed: true });
+    if (day.phase === 'learn') out.push({ key: 'test', part: { kind: 'test' }, icon: 'memo', name: 'Kiểm tra cuối buổi', detail: 'bấm giờ', minutes: 15, fixed: true });
     // The minutes above are relative weights; fit them to the real length of today's session.
     const total = sessionMinutes[date] || out.reduce((a, s) => a + s.minutes, 0);
     return window.Curriculum.budget(out.map(s => Object.assign({}, s, { weight: s.minutes })), total);
@@ -127,7 +127,7 @@
       '<p class="muted small">Làm lần lượt từ trên xuống. Xong phần nào app đánh dấu phần đó.</p>' +
       '<ol class="section-list">' + sections.map(s =>
         '<li><button type="button" class="section-btn' + (p.done[s.key] ? ' done' : '') + '" data-section="' + s.key + '">' +
-        '<span class="sec-icon">' + esc(s.icon) + '</span>' +
+        '<span class="sec-icon">' + window.UI.emo(s.part && s.part.extra ? 'seedling' : s.icon) + '</span>' +
         '<span class="sec-text"><strong>' + esc(s.name) + '</strong><span>' + esc(s.detail) + '</span></span>' +
         '<span class="sec-meta">' + (p.done[s.key] ? '✓ xong' : '~' + s.minutes + ' phút') + '</span></button></li>').join('') +
       '</ol>' + (p.test ? '<p class="small">Kiểm tra cuối buổi: <strong>' + p.test.score + '/' + p.test.total + '</strong></p>' : '') +
@@ -748,7 +748,12 @@
       pr.test = { score, total: list.length, at: Date.now() };
       pr.done[key] = Date.now();
       saveProgress(pr);
-      toast('Kết quả kiểm tra', score + '/' + list.length + ' câu đúng.');
+      // The test closes the session: tick it in the calendar too, so both views agree.
+      const sessions = store.load('sf.done', {});
+      const sessionId = date + ':' + subjectId + ':1';
+      if (!sessions[sessionId]) { sessions[sessionId] = Date.now(); store.save('sf.done', sessions); }
+      toast('Kết quả kiểm tra', score + '/' + list.length + ' câu đúng. Buổi học đã được đánh dấu xong.');
+      celebrate();
     }
     handlers.finishTest = finish;
   }

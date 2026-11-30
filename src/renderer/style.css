@@ -1,45 +1,51 @@
+/* Bright by default (a study app should feel like a sunny desk); dark only when chosen with the
+   ☾ button (ui-fx.js sets <html data-theme>). */
 :root {
-  --bg: #f4f3ef;
+  --bg: #fbf7ee;
+  --bg-glow-1: #d9f6ec;
+  --bg-glow-2: #fff0c9;
   --surface: #ffffff;
-  --surface-2: #efede7;
-  --text: #1c1d1a;
-  --muted: #6c6e68;
-  --line: #e3e0d8;
-  --accent: #2d6a58;
+  --surface-2: #f4f1ea;
+  --text: #1f2a2a;
+  --muted: #6b7672;
+  --line: #ebe5d8;
+  --accent: #14a382;
   --accent-ink: #ffffff;
-  --warn-bg: #fdf1dc;
-  --warn-ink: #7a4d00;
-  --c-school: #8e98a3;
-  --c-rest: #c4bdae;
-  --c-break: #9fcbb9;
-  --c-sleep: #5f6390;
-  --c-review: #d08a3a;
-  --c-exam: #c2413a;
-  --radius: 14px;
-  --shadow: 0 1px 2px rgba(20, 20, 10, .04), 0 6px 24px rgba(20, 20, 10, .05);
+  --accent-soft: #dff6ee;
+  --warn-bg: #fff2d6;
+  --warn-ink: #8a5300;
+  --c-school: #7c8fa6;
+  --c-rest: #e0b46e;
+  --c-break: #6cc9a8;
+  --c-sleep: #7b7fd6;
+  --c-review: #f08a3c;
+  --c-exam: #e8505b;
+  --radius: 18px;
+  --shadow: 0 1px 2px rgba(60, 50, 20, .05), 0 10px 30px -12px rgba(60, 50, 20, .18);
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #141513;
-    --surface: #1c1d1b;
-    --surface-2: #252623;
-    --text: #ecebe6;
-    --muted: #9a9b94;
-    --line: #2f302c;
-    --accent: #5fb59a;
-    --accent-ink: #0f1a16;
-    --warn-bg: #3a2c12;
-    --warn-ink: #f2c879;
-    --c-school: #6d7680;
-    --c-rest: #6a655a;
-    --c-break: #3f7a65;
-    --c-sleep: #8186c0;
-    --c-review: #e0a25a;
-    --c-exam: #e5675f;
-    --shadow: none;
-    color-scheme: dark;
-  }
+:root[data-theme="dark"] {
+  --bg: #141716;
+  --bg-glow-1: #123029;
+  --bg-glow-2: #2b2413;
+  --surface: #1c201f;
+  --surface-2: #252a28;
+  --text: #ecefea;
+  --muted: #9aa39f;
+  --line: #2f3532;
+  --accent: #3fcfa5;
+  --accent-ink: #0d1f19;
+  --accent-soft: #173a30;
+  --warn-bg: #3a2c12;
+  --warn-ink: #f2c879;
+  --c-school: #6d7d90;
+  --c-rest: #8a7346;
+  --c-break: #3f9c7f;
+  --c-sleep: #8a8ee0;
+  --c-review: #e9a05a;
+  --c-exam: #ef6b6f;
+  --shadow: 0 10px 30px -14px rgba(0, 0, 0, .6);
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -395,3 +401,51 @@ code.path { font-size: 13px; padding: 10px 14px; background: var(--surface-2); b
   .sub-card { grid-template-columns: 44px 1fr; }
   .sub-card .sfield, .sub-card .pill-toggle { grid-column: 1 / -1; }
 }
+
+/* ---------- bright study look: 3D emoji, soft cards, confetti ---------- */
+body {
+  background:
+    radial-gradient(1200px 600px at 8% -10%, var(--bg-glow-1), transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, var(--bg-glow-2), transparent 55%),
+    var(--bg);
+  background-attachment: fixed;
+}
+h1 { font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
+.brand img { border-radius: 12px; box-shadow: 0 6px 18px -6px rgba(20, 163, 130, .55); }
+.emo { width: 20px; height: 20px; object-fit: contain; vertical-align: -4px; margin-right: 8px; flex: 0 0 auto; user-select: none; }
+.emo.sm { width: 22px; height: 22px; }
+.emo.h { width: 26px; height: 26px; vertical-align: -6px; margin-right: 10px; }
+.emo.xl { width: 84px; height: 84px; margin: 0; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, .12)); }
+.btn { display: inline-flex; align-items: center; transition: transform .15s ease, box-shadow .2s ease, background .2s ease; }
+.btn:hover { transform: translateY(-1px); box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--accent) 70%, transparent); }
+.btn:active { transform: translateY(0) scale(.98); }
+.btn .emo { width: 20px; height: 20px; margin-right: 8px; }
+.theme-btn { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; }
+.theme-btn .emo { margin: 0; width: 24px; height: 24px; }
+.card { border-color: color-mix(in srgb, var(--line) 70%, transparent); }
+h2 .emo { margin-right: 10px; }
+/* now card: big picture on the right */
+.now { padding-right: 130px; min-height: 120px; background: linear-gradient(120deg, color-mix(in srgb, var(--c) 10%, var(--surface)), var(--surface) 60%); }
+.now-art { position: absolute; right: 26px; top: 50%; transform: translateY(-50%); animation: bob 3.2s ease-in-out infinite; }
+@keyframes bob { 0%, 100% { transform: translateY(-50%); } 50% { transform: translateY(calc(-50% - 6px)); } }
+/* timeline: icon tile before each title */
+.row .body strong { display: flex; align-items: center; gap: 0; flex-wrap: wrap; }
+.row-emo { width: 30px; height: 30px; margin-right: 10px; padding: 4px; border-radius: 10px; background: color-mix(in srgb, var(--c) 14%, var(--surface)); box-sizing: border-box; }
+.row.type-break .row-emo, .row.type-rest .row-emo { width: 24px; height: 24px; padding: 2px; }
+.row.current { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 45%, transparent); }
+/* week strip */
+.day-pill { transition: transform .15s ease, border-color .2s ease; }
+.day-pill:hover { transform: translateY(-2px); }
+.day-pill.selected { box-shadow: 0 10px 20px -10px color-mix(in srgb, var(--accent) 80%, transparent); }
+/* review / progress lists */
+.stat-head { align-items: center; }
+.stat-head .emo { margin-right: 8px; }
+.progress { height: 8px; }
+.progress span { background: linear-gradient(90deg, color-mix(in srgb, var(--c, var(--accent)) 75%, #fff), var(--c, var(--accent))); }
+.streak { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: var(--warn-ink); }
+.streak.on::before { content: ""; width: 22px; height: 22px; background: url("../../assets/emoji/fire.png") center / contain no-repeat; }
+.practice-btn { transition: transform .15s ease, background .2s ease; }
+.practice-btn:hover { transform: translateY(-1px); }
+/* confetti canvas */
+.confetti { position: fixed; inset: 0; pointer-events: none; z-index: 1000; }
+@media (prefers-reduced-motion: reduce) { .now-art { animation: none; } .btn, .day-pill { transition: none; } }

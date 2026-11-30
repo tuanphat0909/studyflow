@@ -135,6 +135,8 @@
     if (!h) return m + ' phút';
     return m ? h + 'h' + String(m).padStart(2, '0') : h + ' giờ';
   }
+  const subjectEmoji = (id, cls) => window.UI.emo(window.UI.subjectIcon(id, (subjectOf(id) || {}).name), cls || 'sm');
+  const blockEmoji = (b, cls) => window.UI.emo(window.UI.blockIcon(b, (subjectOf(b.subjectId) || {}).name), cls);
   function esc(str) {
     return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -292,6 +294,7 @@
       const pct = Math.min(100, Math.max(0, (1 - left / total) * 100));
       el.style.setProperty('--c', blockColor(current.b));
       el.innerHTML =
+        '<div class="now-art">' + blockEmoji(current.b, 'xl') + '</div>' +
         '<p class="eyebrow">Đang diễn ra</p>' +
         '<div class="now-row"><h2 class="now-title">' + esc(blockTitle(current.b)) + '</h2>' +
         '<span class="countdown">' + countdown(left) + '</span></div>' +
@@ -388,7 +391,7 @@
       return '<li class="' + cls.join(' ') + '" style="--c:' + blockColor(b) + '">' +
         '<time>' + S.fmt(b.start) + '<span>' + S.fmt(b.end) + '</span></time>' +
         '<i class="bar"></i>' +
-        '<div class="body"><strong>' + esc(blockTitle(b)) + practice + '</strong>' +
+        '<div class="body"><strong>' + blockEmoji(b, 'row-emo') + esc(blockTitle(b)) + practice + '</strong>' +
         '<span>' + durationLabel(b.end - b.start) + (blockHint(b) ? ' · ' + esc(blockHint(b)) : '') + '</span></div>' +
         check + '</li>';
     }).join('');
@@ -423,7 +426,7 @@
       }
       plannedAll += planned;
       doneAll += finished;
-      return '<div class="stat" style="--c:var(--c-exam)"><div class="stat-head"><strong>Ôn thi ' + esc(ex.name) + '</strong>' +
+      return '<div class="stat" style="--c:var(--c-exam)"><div class="stat-head">' + window.UI.emo('pencil', 'sm') + '<strong>Ôn thi ' + esc(ex.name) + '</strong>' +
         (dUntil !== null && dUntil >= 0 ? '<em class="exam soon">' + (dUntil === 0 ? 'Thi hôm nay' : 'Thi sau ' + dUntil + ' ngày') + '</em>' : '') +
         '<span>' + durationLabel(finished) + ' / ' + durationLabel(planned) + '</span></div>' +
         '<div class="progress"><span style="width:' + Math.round(finished / planned * 100) + '%"></span></div></div>';
@@ -445,7 +448,7 @@
       const exam = dUntil === null || dUntil < 0 ? '' :
         '<em class="exam' + (dUntil <= 14 ? ' soon' : '') + '">' + (dUntil === 0 ? 'Thi hôm nay' : 'Thi sau ' + dUntil + ' ngày') + '</em>';
       return '<div class="stat" style="--c:' + sub.color + '">' +
-        '<div class="stat-head"><strong>' + esc(sub.name) + '</strong>' + exam +
+        '<div class="stat-head">' + subjectEmoji(sub.id) + '<strong>' + esc(sub.name) + '</strong>' + exam +
         '<span>' + durationLabel(finished) + ' / ' + durationLabel(planned) + '</span></div>' +
         '<div class="progress"><span style="width:' + pct + '%"></span></div></div>';
     }).join('');
@@ -548,35 +551,46 @@
     const st = window.Stats.streak(window.Stats.activeDays(done, activity), today);
     const reviewsToday = (activity[today] && activity[today].reviews) || 0;
     $('streak').textContent = st.current
-      ? '🔥 ' + st.current + ' ngày' + (st.activeToday ? '' : ' · học hôm nay để giữ chuỗi')
+      ? st.current + ' ngày' + (st.activeToday ? '' : ' · học hôm nay để giữ chuỗi')
       : (st.best ? 'Kỷ lục ' + st.best + ' ngày' : '');
+    $('streak').classList.toggle('on', Boolean(st.current));
     $('streak').title = 'Chuỗi hiện tại ' + st.current + ' ngày, kỷ lục ' + st.best + ' ngày. Hôm nay đã ôn ' + reviewsToday + ' thẻ/bài.';
     const packs = packInfo.packs.filter(p => p.cards.length || p.problems.length);
     if (!packs.length) { card.hidden = true; return; }
     card.hidden = false;
-    // One row per subject and deck: vocabulary and Kanji are separate decks, so the student
-    // always knows which one they are reviewing (several packs of one subject add together).
+    // Words already learned = taught in a finished lesson section (the calendar's lessons) plus any
+    // card answered in practice, so this list always agrees with the lessons ticked on the left.
+    const lessons = load('sf.lessons', {});
+    const learned = new Set(Object.keys(srs));
+    Object.keys(lessonPlans).forEach(subjectId => {
+      const plan = lessonPlans[subjectId].plan || {};
+      Object.keys(plan).forEach(date => {
+        if (date.startsWith('__') || date > today) return;
+        const doneParts = ((lessons[date + ':' + subjectId] || {}).done) || {};
+        (plan[date].parts || []).forEach((p, i) => { if (doneParts['p' + i] && p.cardIds) p.cardIds.forEach(id => learned.add(id)); });
+      });
+    });
+    // One row per subject and deck: vocabulary and Kanji are separate decks.
     const bySubject = {};
     packs.forEach(p => {
       const items = p.cards.concat(p.problems);
       const kanji = items.filter(it => (it.tags || []).includes('Kanji'));
       const decks = kanji.length ? [['#vocab', 'Từ vựng', items.filter(it => !(it.tags || []).includes('Kanji'))], ['Kanji', 'Kanji', kanji]] : [['', '', items]];
       decks.forEach(([deck, label, list]) => {
-        const s = window.SRS.stats(list, srs, today);
         const key = p.subjectId + '|' + deck;
-        const row = bySubject[key] || (bySubject[key] = { id: p.subjectId, deck, label, total: 0, due: 0, mastered: 0, unseen: 0 });
-        ['total', 'due', 'mastered', 'unseen'].forEach(k => { row[k] += s[k]; });
+        const row = bySubject[key] || (bySubject[key] = { id: p.subjectId, deck, label, total: 0, learned: 0 });
+        row.total += list.length;
+        row.learned += list.filter(it => learned.has(it.id)).length;
       });
     });
     $('review-list').innerHTML = Object.keys(bySubject).map(key => {
       const r = bySubject[key];
       const id = r.id;
       const sub = subjectOf(id) || { name: id, color: 'var(--accent)' };
-      const pct = r.total ? Math.round(r.mastered / r.total * 100) : 0;
-      const status = r.due ? '<em class="exam soon">' + r.due + ' thẻ đến hạn</em>' : (r.unseen === r.total ? '<em class="exam">chưa bắt đầu</em>' : '<em class="exam">xong hôm nay</em>');
+      const pct = r.total ? Math.round(r.learned / r.total * 100) : 0;
       return '<div class="stat" style="--c:' + esc(sub.color) + '">' +
-        '<div class="stat-head"><strong>' + esc(sub.name) + (r.label ? ' · ' + esc(r.label) : '') + '</strong>' + status +
-        '<span>' + r.mastered + '/' + r.total + ' đã thuộc</span>' +
+        '<div class="stat-head">' + subjectEmoji(id) + '<strong>' + esc(sub.name) + (r.label ? ' · ' + esc(r.label) : '') + '</strong>' +
+        '<span title="Đã học / tổng">' + r.learned + '/' + r.total + '</span>' +
         '<button type="button" class="practice-btn" data-practice="' + esc(id) + '" data-tag="' + esc(r.deck) + '">Ôn</button></div>' +
         '<div class="progress"><span style="width:' + pct + '%"></span></div></div>';
     }).join('');
@@ -860,6 +874,9 @@
   // ---------- events ----------
   function bindEvents() {
     $('btn-settings').addEventListener('click', openSettings);
+    const themeIcon = () => { $('btn-theme').innerHTML = window.UI.emo(document.documentElement.dataset.theme === 'dark' ? 'sunrise' : 'moon'); };
+    themeIcon();
+    $('btn-theme').addEventListener('click', () => { window.UI.toggleTheme(); themeIcon(); });
     $('btn-close').addEventListener('click', () => $('settings').close());
     $('btn-test').addEventListener('click', () => { unlockAudio(); notify('Thử nhắc giờ', 'Nếu thấy thông báo này thì nhắc giờ đang hoạt động.'); });
     $('btn-reset').addEventListener('click', () => {
@@ -951,7 +968,9 @@
     });
     // The practice window shares this storage: refresh stats the moment a card is answered there.
     window.SFStorage.onChange(key => {
-      if (key === 'sf.srs' || key === 'sf.activity') renderReview();
+      if (key === 'sf.srs' || key === 'sf.activity' || key === 'sf.lessons') renderReview();
+      // A lesson window that finishes its test ticks the session: show it here at once.
+      if (key === KEYS.done) { done = load(KEYS.done, {}); renderAll(); }
     });
 
     $('missed-banner').addEventListener('click', e => {
@@ -993,7 +1012,7 @@
     $('timeline').addEventListener('change', e => {
       const id = e.target.dataset.id;
       if (!id) return;
-      if (e.target.checked) done[id] = Date.now();
+      if (e.target.checked) { done[id] = Date.now(); window.UI.celebrate(); }
       else delete done[id];
       save(KEYS.done, done);
       renderTimeline();

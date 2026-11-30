@@ -278,3 +278,11 @@ test('ordinary days between the two exams go back to full-hour revision', () => 
   const revision = day.blocks.filter(b => b.type === 'study' && !b.continuous);
   assert.deepEqual(revision.map(b => b.end - b.start), [60, 60, 60]);
 });
+
+test('a one-day override changes only that date (evening from 18:00 today, 19:00 on other days)', () => {
+  const s = Object.assign(S.cloneDefaults(), { startDate: '2026-11-30', eveningStart: '19:00', dayOverrides: { '2026-11-30': { eveningStart: '18:00' } } });
+  const week = S.buildWeek(S.parseDate('2026-11-30'), s);
+  const firstStudy = key => week.find(d => d.key === key).blocks.filter(b => b.type === 'study')[0].start;
+  assert.equal(firstStudy('2026-11-30'), S.toMin('18:00'));
+  assert.equal(firstStudy('2026-12-01'), S.toMin('19:00'));
+});
