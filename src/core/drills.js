@@ -130,20 +130,40 @@
   }
 
   // ---------- exercises generated from a grammar point's example sentences ----------
-  // Kana pieces named in the form ("N1 は N2 です" -> は, です): the parts the grammar is about.
+  /*
+   * Kana pieces that stand on their own in the form ("N1 は N2 です" -> は, です): the parts the
+   * grammar is about. A piece glued to a placeholder ("A-い", "V-ます", "A-くて", "〜かったです") is a
+   * word ending, not a piece to blank: blanking it gave nonsense like お{い}しい.
+   */
+  const FORM_SPLIT = /[\s／/()（）、。，→・+＋…]+/;
   function markers(form) {
     const out = new Set();
-    (form || []).forEach(f => (String(f).match(/[぀-ゟ]+/g) || []).forEach(m => out.add(m)));
+    (form || []).forEach(f => String(f).split(FORM_SPLIT).forEach(tok => {
+      if (/^[぀-ゟ]+$/.test(tok)) out.add(tok);
+    }));
     return Array.from(out);
+  }
+
+  // Particles attach to the word before them (わたし|は), so for them only the end must be a boundary.
+  const PARTICLES = new Set(['は', 'が', 'を', 'に', 'へ', 'で', 'と', 'も', 'の', 'か', 'から', 'まで', 'より', 'や', 'ね', 'よ']);
+  const EDGE = /[\s、。，,.!！?？「」…]/;
+  // Where the marker sits in the sentence as a whole piece, or -1 (never in the middle of a word).
+  function markerAt(jp, m) {
+    for (let i = jp.indexOf(m); i >= 0; i = jp.indexOf(m, i + 1)) {
+      const before = i === 0 || EDGE.test(jp[i - 1]);
+      const after = i + m.length === jp.length || EDGE.test(jp[i + m.length]);
+      if (after && (before || (PARTICLES.has(m) && i > 0))) return i;
+    }
+    return -1;
   }
 
   // Blank the longest marker found in the sentence: the learner must produce the grammar itself.
   function markerCloze(example, marks) {
     const [jp, vi] = example;
-    const found = marks.filter(m => jp.includes(m)).sort((a, b) => b.length - a.length)[0];
-    if (!found) return null;
-    const i = jp.indexOf(found);
-    return { type: 'cloze', kind: 'cloze', q: jp.slice(0, i) + '{' + found + '}' + jp.slice(i + found.length), vi };
+    const hit = marks.map(m => ({ m, i: markerAt(jp, m) })).filter(x => x.i >= 0)
+      .sort((a, b) => b.m.length - a.m.length)[0];
+    if (!hit) return null;
+    return { type: 'cloze', kind: 'cloze', q: jp.slice(0, hit.i) + '{' + hit.m + '}' + jp.slice(hit.i + hit.m.length), vi };
   }
 
   // A lesson word used in the sentence: learn the word in context together with the grammar.

@@ -61,13 +61,20 @@ test('ruby splits kanji and kana so furigana sits on the kanji only', () => {
 // ---------- exercises generated from example sentences ----------
 test('markers: the kana grammar pieces named in the form', () => {
   assert.deepEqual(D.markers(['N1 は N2 です。', 'N1 は N2 では ありません。']).sort(), ['ありません', 'です', 'では', 'は'].sort());
-  assert.deepEqual(D.markers(['V-ます → V-ました', 'V-ません → V-ませんでした']).sort(), ['ます', 'ました', 'ません', 'ませんでした'].sort());
+  // Endings glued to a placeholder are not pieces to blank (V-ます, A-い, A-くて).
+  assert.deepEqual(D.markers(['V-ます → V-ました', 'V-ません → V-ませんでした']), []);
+  assert.deepEqual(D.markers(['A-い + N', 'A-い → A-くて、A']), []);
+  assert.deepEqual(D.markers(['N1 から N2 まで']).sort(), ['から', 'まで'].sort());
 });
 
 test('markerCloze blanks the longest grammar piece found in the sentence', () => {
-  const ex = D.markerCloze(['きのう テレビを みませんでした。', 'Hôm qua tôi đã không xem TV.'], ['ました', 'ませんでした']);
+  const ex = D.markerCloze(['わたしは がくせいでは ありません。', 'Tôi không phải sinh viên.'], ['は', 'では', 'ありません']);
   assert.equal(ex.type, 'cloze');
-  assert.equal(ex.q, 'きのう テレビを み{ませんでした}。');
+  assert.equal(ex.q, 'わたしは がくせいでは {ありません}。');
+  // Never in the middle of a word: the い of おいしい, the で of でんしゃ, the か of かばん.
+  assert.equal(D.markerCloze(['おいしい ラーメンです。', 'Là món mì ngon.'], ['い']), null);
+  assert.equal(D.markerCloze(['でんしゃで いきます。', 'Đi bằng tàu.'], ['で']).q, 'でんしゃ{で} いきます。');
+  assert.equal(D.markerCloze(['かばんは ここですか。', 'Cặp ở đây à?'], ['か']).q, 'かばんは ここです{か}。');
   assert.equal(D.markerCloze(['こんにちは。', 'Xin chào'], ['ました']), null);
 });
 
