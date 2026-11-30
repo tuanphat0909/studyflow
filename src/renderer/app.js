@@ -19,17 +19,9 @@
   const START_GRACE_MS = 2 * 60000; // a start reminder still fires if the app wakes up to 2 min late
 
   // ---------- storage ----------
-  function load(key, fallback) {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : fallback;
-    } catch (e) {
-      return fallback;
-    }
-  }
-  function save(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage blocked: still works for this session */ }
-  }
+  // All persistence goes through storage.js (durable file in the desktop app, read-only on failure).
+  const load = (key, fallback) => window.SFStorage.load(key, fallback);
+  const save = (key, value) => window.SFStorage.save(key, value);
 
   // Merge saved settings over defaults so fields added in later versions get sensible values.
   function withDefaults(saved) {
@@ -111,8 +103,8 @@
     switch (b.type) {
       case 'exam': return 'Mang thẻ sinh viên, có mặt sớm 15 phút';
       case 'study': {
-        if (b.prep) return 'Ôn thi · ' + b.hint;
         const goal = goalFor(b);
+        if (b.prep) return goal ? 'Ôn thi · ' + goal : 'Ôn thi · ' + b.hint;
         if (goal) return 'Mục tiêu: ' + goal;
         const parts = [(subjectOf(b.subjectId) || {}).note];
         if (b.continuous) parts.push('học liền, không tách');
@@ -250,8 +242,16 @@
   }
 
   function renderWarning() {
-    const sleep = S.shortestSleep(settings);
     const el = $('sleep-warning');
+    // Data problems come first: the user must know before trusting anything on screen.
+    if (window.SFStorage.readOnly) {
+      el.hidden = false;
+      el.classList.add('danger');
+      el.innerHTML = '<strong>Không đọc được dữ liệu của bạn.</strong> App đang chỉ xem, không ghi gì để tránh mất dữ liệu. ' +
+        'Hãy tắt hẳn StudyFlow (chuột phải icon dưới khay → Thoát) rồi mở lại. Chi tiết: ' + esc(window.SFStorage.error);
+      return;
+    }
+    const sleep = S.shortestSleep(settings);
     if (sleep >= MIN_HEALTHY_SLEEP) { el.hidden = true; return; }
     el.hidden = false;
     el.innerHTML = '<strong>Đêm ngắn nhất chỉ ngủ được ' + durationLabel(sleep) + '.</strong> ' +
@@ -903,8 +903,8 @@
       if (btn && bridge) bridge.openPractice(btn.dataset.practice, '');
     });
     // The practice window shares this storage: refresh stats the moment a card is answered there.
-    window.addEventListener('storage', e => {
-      if (e.key === 'sf.srs' || e.key === 'sf.activity') renderReview();
+    window.SFStorage.onChange(key => {
+      if (key === 'sf.srs' || key === 'sf.activity') renderReview();
     });
 
     $('missed-banner').addEventListener('click', e => {

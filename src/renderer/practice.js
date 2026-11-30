@@ -25,16 +25,13 @@
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   const shuffle = list => { const a = list.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-  function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; } }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(states)); } catch (e) { /* keep going in memory */ } }
+  function load() { return window.SFStorage.load(KEY, {}); }
+  function save() { window.SFStorage.save(KEY, states); }
   // Each answer updates the card's box and counts towards today's activity (streak).
   function mark(id, correct) {
     states[id] = SRS.review(states[id], correct, today());
     save();
-    try {
-      const activity = JSON.parse(localStorage.getItem('sf.activity') || '{}');
-      localStorage.setItem('sf.activity', JSON.stringify(window.Stats.logReview(activity, today())));
-    } catch (e) { /* stats are a nice-to-have; never block practice */ }
+    window.SFStorage.save('sf.activity', window.Stats.logReview(window.SFStorage.load('sf.activity', {}), today()));
   }
 
   // ---------- text to speech (Japanese packs) ----------
