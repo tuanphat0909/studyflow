@@ -197,3 +197,12 @@ test('a swapped word uses the same script as the sentence (no kanji inside an al
   const mixed = b1.concat([{ id: 'k', front: '社員', reading: 'しゃいん', back: 'Nhân viên', tags: ['Bài 1', 'Nghề'] }]);
   for (let i = 0; i < 30; i++) D.nearMisses('わたしは きょうしです。', mixed, [], 3).forEach(w => assert.ok(!/[一-鿿]/.test(w), w));
 });
+
+test('word-in-sentence quotes the word as the sentence writes it (kana sentence → kana word)', () => {
+  const cards = [{ id: 's', front: '先生', reading: 'せんせい', back: 'Thầy/Cô giáo' }, { id: 'a', front: 'がくせい', reading: '', back: 'Học sinh' }, { id: 'b', front: '大学', reading: 'だいがく', back: 'Trường đại học' }, { id: 'c', front: '国', reading: 'くに', back: 'Đất nước' }];
+  for (let i = 0; i < 20; i++) {
+    const ex = D.vocabInSentence(['わたしは せんせいでは ありません。', ''], cards);
+    assert.match(ex.q, /từ 「せんせい」/);
+    assert.ok(!ex.q.includes('先生'));
+  }
+});

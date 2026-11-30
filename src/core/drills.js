@@ -149,10 +149,13 @@
   // A lesson word used in the sentence: learn the word in context together with the grammar.
   function vocabInSentence(example, cards) {
     const [jp] = example;
-    const hit = shuffle(cards).find(c => { const w = plainWord(c.front); return (w.length >= 2 && jp.includes(w)) || (c.reading && c.reading.length >= 2 && jp.includes(c.reading)); });
+    // Quote the word exactly as the sentence writes it: a sentence in kana must not suddenly
+    // show the kanji form from the card (せんせい in the sentence, not 先生).
+    const formIn = c => [plainWord(c.front), plainWord(c.reading || '')].find(w => w.length >= 2 && jp.includes(w));
+    const hit = shuffle(cards).find(c => formIn(c));
     if (!hit) return null;
     const q = choice(hit, cards, 'meaning');
-    return { type: 'choice', kind: 'word', q: 'Trong câu 「' + jp + '」, từ 「' + plainWord(hit.front) + '」 nghĩa là:', options: q.options, answer: q.answer };
+    return { type: 'choice', kind: 'word', q: 'Trong câu 「' + jp + '」, từ 「' + formIn(hit) + '」 nghĩa là:', options: q.options, answer: q.answer, say: formIn(hit) };
   }
 
   /*
