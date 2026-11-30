@@ -802,10 +802,16 @@
           (t.tips && t.tips.length ? '<h3>Tips <span class="muted small">· Mẹo</span></h3><ul class="tips">' + t.tips.map((x, k) =>
             '<li>' + esc(x) + ((t.tipsVi || [])[k] ? '<small class="vi-line">' + esc(t.tipsVi[k]) + '</small>' : '') + '</li>').join('') + '</ul>' : '') +
           '<h3>Worked examples <span class="muted small">· Ví dụ giải mẫu</span></h3>' + (t.examples || []).map((e, k) =>
-            '<div class="worked"><p class="ex-q"><strong>Example ' + (k + 1) + '.</strong> ' + esc(e.q) + '</p><ol class="steps" data-worked="' + k + '">' +
-            e.steps.map((s, n) => '<li' + (n > 0 ? ' hidden' : '') + '><span>' + esc(s.do) + '</span>' + (s.why ? '<span class="muted small"> · ' + esc(s.why) + '</span>' : '') + '</li>').join('') +
-            '</ol><button type="button" class="btn ghost small" data-next-step="' + k + '">Next step ›</button>' +
-            '<p class="answer-line" hidden>Answer: <strong>' + esc(e.answer) + '</strong></p></div>').join('')) +
+            // The method box (how to solve this type, in Vietnamese) comes first, then the example
+            // one step at a time: the English working line, then what it does and why in Vietnamese.
+            '<div class="worked"><p class="ex-q"><strong>Example ' + (k + 1) + '.</strong> ' + esc(e.q) + '</p>' +
+            (e.method && e.method.length ? '<div class="method"><p class="method-head">Cách giải dạng này</p><ol>' + e.method.map(m => '<li>' + esc(m) + '</li>').join('') + '</ol></div>' : '') +
+            '<ol class="steps" data-worked="' + k + '">' +
+            e.steps.map((s, n) => '<li' + (n > 0 ? ' hidden' : '') + '><span>' + esc(s.do) + '</span>' + (s.why ? '<span class="muted small"> · ' + esc(s.why) + '</span>' : '') +
+              (s.vi ? '<small class="vi-line step-vi">' + esc(s.vi) + '</small>' : '') + '</li>').join('') +
+            '</ol><div class="foot-group worked-btns"><button type="button" class="btn ghost small" data-next-step="' + k + '">Bước tiếp ›</button>' +
+            '<button type="button" class="btn ghost small" data-next-step="' + k + '" data-all="1">Xem hết lời giải</button></div>' +
+            '<p class="answer-line" hidden>Answer · Đáp số: <strong>' + esc(e.answer) + '</strong></p></div>').join('')) +
       '<div class="card-head"><h3>Practice <span class="muted small">· Tự làm</span></h3><span id="ex-progress" class="muted small"></span></div>' +
       '<p class="muted small">Làm ra giấy rồi nhập đáp số. Sai thì app dò cùng bạn xem lệch ở bước nào. Bài có số mới mỗi lần mở.</p><div id="exercises"></div>' +
       (window.MathGen ? '<div class="foot-group"><button type="button" class="btn ghost small" data-act="more-problems">+ More problems (đề mới)</button></div>' : '') + '</section>';
@@ -1029,9 +1035,9 @@
     if (t.dataset.open && bridge) return bridge.openPath(t.dataset.open);
     if (t.dataset.nextStep !== undefined) {
       const ol = document.querySelector('[data-worked="' + t.dataset.nextStep + '"]');
-      const hidden = ol.querySelector('li[hidden]');
-      if (hidden) hidden.hidden = false;
-      if (!ol.querySelector('li[hidden]')) { t.hidden = true; ol.parentElement.querySelector('.answer-line').hidden = false; }
+      const rest = [...ol.querySelectorAll('li[hidden]')];
+      (t.dataset.all ? rest : rest.slice(0, 1)).forEach(li => { li.hidden = false; });
+      if (!ol.querySelector('li[hidden]')) { ol.parentElement.querySelector('.worked-btns').hidden = true; ol.parentElement.querySelector('.answer-line').hidden = false; }
       return;
     }
     const act = t.dataset.act;
