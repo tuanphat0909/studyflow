@@ -6,6 +6,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('studyflow', {
+  store: {
+    load: () => ipcRenderer.sendSync('store:load'),
+    set: (key, value) => ipcRenderer.invoke('store:set', key, value),
+    setMany: values => ipcRenderer.invoke('store:set-many', values),
+    onChange: callback => ipcRenderer.on('store:changed', (_e, key, value) => callback(key, value)),
+  },
   notify: (title, body) => ipcRenderer.send('notify', { title, body }),
   getAutostart: () => ipcRenderer.invoke('autostart:get'),
   setAutostart: enabled => ipcRenderer.invoke('autostart:set', enabled),

@@ -10,6 +10,28 @@ const { listPacks } = require('./packs');
 const { readMaterial } = require('./materials');
 const AI = require('./ai');
 const Outline = require('../core/outline');
+const { createStore } = require('./store');
+
+// ---------- durable data (see store.js for why this is not localStorage) ----------
+const STORE_KEY = /^sf\.[a-z]+$/;
+let store = null;
+let storeState = null;
+function localDay() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function openStore() {
+  const packs = readConfig().packsDir;
+  // Backups are mirrored next to the packs folder, i.e. inside the user's own study folder.
+  const mirrorDir = packs ? path.join(path.dirname(packs), 'backups') : '';
+  store = createStore({ dir: app.getPath('userData'), mirrorDir, today: localDay });
+  storeState = store.load();
+}
+function broadcast(sender, key, value) {
+  BrowserWindow.getAllWindows().forEach(w => {
+    if (!w.isDestroyed() && w.webContents !== sender) w.webContents.send('store:changed', key, value);
+  });
+}
 
 // Files the user picked in a dialog this session: the page may only ask to read these.
 const pickedFiles = new Set();
@@ -56,9 +78,10 @@ app.setAppUserModelId(APP_ID);
 
 function start() {
   Menu.setApplicationMenu(null);
+  openStore();      // before any window: pages read it synchronously on load
+  registerIpc();
   createWindow();
   createTray();
-  registerIpc();
   if (app.isPackaged && !app.getLoginItemSettings().openAtLogin && !hasAskedAutostart()) {
     setAutostart(true); // first run of the installed app: start with Windows by default
   }
@@ -207,6 +230,25 @@ function openExternal(subjectId) {
 
 // ---------- IPC (the only things the renderer is allowed to ask for) ----------
 function registerIpc() {
+  // Read synchronously at page start, so the first render already has the real data.
+  ipcMain.on('store:load', e => { e.returnValue = storeState; });
+  ipcMain.handle('store:set', (e, key, value) => {
+    if (!storeState.ok) return { ok: false, error: storeState.error };
+    if (!STORE_KEY.test(String(key))) return { ok: false, error: 'invalid key' };
+    try {
+      store.set(key, value);
+      storeState.data[key] = value;
+      broadcast(e.sender, key, value);
+      return { ok: true };
+    } catch (err) { return { ok: false, error: err.message }; }
+  });
+  ipcMain.handle('store:set-many', (e, values) => {
+    if (!storeState.ok) return { ok: false, error: storeState.error };
+    const clean = {};
+    Object.keys(values || {}).filter(k => STORE_KEY.test(k)).forEach(k => { clean[k] = values[k]; });
+    try { store.setMany(clean); Object.assign(storeState.data, clean); return { ok: true }; } catch (err) { return { ok: false, error: err.message }; }
+  });
+
   ipcMain.handle('packs:list', () => ({ dir: packsDir(), packs: listPacks(packsDir()) }));
   ipcMain.handle('packs:choose-dir', async () => {
     const result = await dialog.showOpenDialog(win, { title: 'Chọn thư mục gói ôn tập', properties: ['openDirectory'] });
