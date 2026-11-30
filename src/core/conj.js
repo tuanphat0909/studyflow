@@ -252,5 +252,79 @@
     return out.filter(x => { if (seenQ.has(x.q)) return false; seenQ.add(x.q); return true; });
   }
 
-  return { kindOf, kana, strip, conjugate, teForm, group, traps, drills, LABELS, ADJ_FORMS, VERB_FORMS, VERB_LABEL_TE };
+  /*
+   * Exercises in SENTENCES (what a teacher would give), from all example sentences learned so far:
+   *   A  the word is given with the form to use: "この へやは ＿＿。 (ひろい · phủ định)". The sentence's
+   *      own predicate may be turned into the lesson's form (only predicate forms, so it stays grammatical).
+   *   B  nothing given but the Vietnamese sentence: recall the word AND conjugate it. Only sentences
+   *      already in the lesson's form, so the translation is right.
+   * plus a couple of traps. sentences: [[jp, vi]]. Returns A items first (easier), then traps, then B.
+   */
+  const PRED_ADJ = ['pres', 'neg', 'past', 'pastneg'];
+  const PRED_VERB = ['masu', 'masen', 'mashita', 'masendeshita'];
+  function sentenceDrills(cfg, pool, sentences, rnd, opts) {
+    const random = rnd || Math.random;
+    const show = (opts && opts.show) || shownWord;
+    const kinds = cfg.kinds || ['i', 'na'];
+    const counts = Object.assign({ a: 8, b: 6, traps: 2 }, cfg.sentenceCounts || {});
+    const words = pool.filter(c => kinds.includes(kindOf(c)) && (!cfg.only || cfg.only.includes(kana(c))));
+    // every conjugated form of every word, longest first, to find which word / form a sentence uses
+    const forms = [];
+    words.forEach(card => {
+      const all = kindOf(card) === 'verb' ? VERB_FORMS : ADJ_FORMS;
+      all.forEach(form => (conjugate(card, form) || []).forEach(text => {
+        if (text.replace(/ /g, '').length >= 3 && !(form === 'noun' && kindOf(card) === 'noun')) forms.push({ card, form, text });
+      }));
+    });
+    forms.sort((a, b) => b.text.length - a.text.length);
+    const blankAll = (jp, text, ans) => jp.split(text).join('{' + ans.join('|') + '}');
+    const found = [];
+    const seenJp = new Set();
+    shuffled(sentences || [], random).forEach(([jp, vi]) => {
+      if (!jp || seenJp.has(jp)) return;
+      const hit = forms.find(f => jp.includes(f.text));
+      if (!hit) return;
+      seenJp.add(jp);
+      found.push({ jp, vi, hit });
+    });
+    const A = [];
+    const B = [];
+    // variety: at most two sentences per word
+    const perWord = {};
+    found.forEach(({ jp, vi, hit }) => {
+      const w = kana(hit.card);
+      if ((perWord[w] = (perWord[w] || 0) + 1) > 2) return;
+      const pred = kindOf(hit.card) === 'verb' ? PRED_VERB : PRED_ADJ;
+      // B: the sentence is already in one of the lesson's forms
+      if (cfg.forms.includes(hit.form) && vi && B.length < counts.b) {
+        B.push({ type: 'cloze', level: 4, q: blankAll(jp, hit.text, withKanji(hit.card, conjugate(hit.card, hit.form))),
+          vi: '「' + vi + '」 — điền từ đúng nghĩa và chia đúng dạng.' });
+        return;
+      }
+      if (A.length >= counts.a) return;
+      // A: same form, or a predicate form turned into one of the lesson's predicate forms
+      let target = cfg.forms.includes(hit.form) ? hit.form : null;
+      const turnable = pred.includes(hit.form) && !/……/.test(jp) && jp.trim().replace(/[。？?]$/, '').endsWith(hit.text.replace(/ /g, ' ')) ;
+      const goals = cfg.forms.filter(f => pred.includes(f));
+      if (!target && turnable && goals.length) target = goals[Math.floor(random() * goals.length)];
+      if (!target) return;
+      const ans = withKanji(hit.card, conjugate(hit.card, target));
+      A.push({ type: 'cloze', level: 1, q: blankAll(jp, hit.text, ans), vi: 'Dùng: ' + show(hit.card) + ' · chia ' + labelOf(hit.card, target) + (target === hit.form && vi ? ' — ' + vi : '') });
+    });
+    // traps on words used in these sentences (the forms learners really get wrong)
+    const T = [];
+    shuffled(found, random).forEach(({ hit }) => {
+      if (T.length >= counts.traps) return;
+      const form = cfg.forms.includes(hit.form) ? hit.form : cfg.forms[0];
+      const right = (conjugate(hit.card, form) || [])[0];
+      const wrong = shuffled(traps(hit.card, form), random).slice(0, 3);
+      if (!right || wrong.length < 2 || T.some(t => t.q.startsWith(show(hit.card) + ' '))) return;
+      const options = shuffled([right].concat(wrong), random);
+      T.push({ type: 'choice', level: 3, q: show(hit.card) + ' → ' + labelOf(hit.card, form) + ': cách chia đúng là', options, answer: options.indexOf(right), why: 'Đúng: ' + right + '.' });
+    });
+    const seenQ = new Set();
+    return A.concat(T, B).filter(x => { if (seenQ.has(x.q)) return false; seenQ.add(x.q); return true; });
+  }
+
+  return { kindOf, kana, strip, conjugate, teForm, group, traps, drills, sentenceDrills, LABELS, ADJ_FORMS, VERB_FORMS, VERB_LABEL_TE };
 });

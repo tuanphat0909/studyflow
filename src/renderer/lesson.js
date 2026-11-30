@@ -96,12 +96,31 @@
   }
 
   // In exercises and tests a word is written in kana; only words on the course's required Kanji
-  // list keep their kanji (vocabulary study itself still shows kanji with furigana).
-  let requiredKanji = null;
-  function inExercise(card) {
-    if (!requiredKanji) requiredKanji = new Set(cards.filter(c => c.tags.includes('Kanji')).map(c => Dr.plainWord(c.front)));
+  // list AND already learned by that lesson keep their kanji (vocabulary study itself still shows
+  // kanji with furigana). Notes in brackets are dropped: にぎやか（な） → にぎやか, （～が）おおい → おおい.
+  const lessonOrder = () => { const order = []; (curriculum.items || []).forEach(i => { if (i.lesson && !order.includes(i.lesson)) order.push(i.lesson); }); return order; };
+  function dayLesson() {
+    const order = lessonOrder();
+    const parts = (plan && plan[date] && plan[date].parts) || [];
+    return parts.map(p => p.lesson).filter(Boolean).sort((a, b) => order.indexOf(b) - order.indexOf(a))[0] || order[order.length - 1];
+  }
+  function inExercise(card, lesson) {
+    const order = lessonOrder();
+    const upto = order.indexOf(lesson || dayLesson());
+    const required = new Set(cards.filter(c => c.tags.includes('Kanji') && (upto < 0 || order.indexOf(c.tags[0]) <= upto)).map(c => Dr.plainWord(c.front)));
+    const clean = s => String(s || '').replace(/［[^］]*］/g, '').replace(/[（(][^）)]*[）)]/g, '').replace(/[〜～]/g, '').trim();
     const front = Dr.plainWord(card.front);
-    return requiredKanji.has(front) ? front : (Dr.plainWord(card.reading || '') || front);
+    return required.has(front) ? clean(front) : (clean(card.reading) || clean(card.front));
+  }
+
+  // Example sentences of every grammar point up to (and including) a lesson, guided tries filled
+  // in: the material for sentence exercises.
+  function sentencesUpTo(lesson) {
+    const order = [];
+    (curriculum.items || []).forEach(i => { if (i.lesson && !order.includes(i.lesson)) order.push(i.lesson); });
+    const upto = order.indexOf(lesson);
+    return (curriculum.items || []).filter(i => i.kind === 'grammar' && (upto < 0 || order.indexOf(i.lesson) <= upto)).flatMap(i =>
+      (i.examples || []).concat((i.guided || []).map(x => { const c = K.parseCloze(x[2]); return [c.parts.map((t, b) => t + (c.blanks[b] ? c.blanks[b][0] : '')).join(''), x[3]]; })));
   }
 
   // Vocabulary learned up to (and including) a lesson: what conjugation drills may use.
@@ -596,16 +615,18 @@
         (shownExamples.length ? '<details class="more-ex"' + (guided.length ? '' : ' open') + '><summary>' + (guided.length ? 'Thêm ' + shownExamples.length + ' câu ví dụ' : 'Câu ví dụ') + '</summary><ul class="examples">' + shownExamples.map(e =>
           '<li><button type="button" class="speak" data-speak="' + esc(e[0]) + '">🔊</button><span class="jp">' + esc(e[0]) + '</span><span class="muted">' + esc(e[1]) + '</span></li>').join('') + '</ul></details>' : '') +
         '<div id="ex-gate"></div>' +
-        '<div class="card-head" id="ex-head"' + (guided.length ? ' hidden' : '') + '><h3>' + window.UI.emo('target', 'sm') + 'Bài tập</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"' + (guided.length ? ' hidden' : '') + '></div>';
+        '<div class="card-head" id="ex-head"' + (guided.length ? ' hidden' : '') + '><h3>' + window.UI.emo('check', 'sm') + 'Bài tập</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"' + (guided.length ? ' hidden' : '') + '></div>';
       // Authored exercises first, then many generated from the examples (cloze on the grammar,
       // pick the sentence, listen, word in context), so one point is practised in many ways.
       const lessonCards = cards.filter(c => c.tags[0] === g.lesson);
       const generated = cappedGenerated(Dr.shuffle(Dr.fromExamples(g, lessonCards.length >= 4 ? lessonCards : cards, sameLesson)));
       // Easy → hard: conjugate a given word, recall the word from its meaning and conjugate it,
       // the authored exercises, traps, whole predicate in a real sentence, then sentence drills.
-      const conj = g.drill && window.Conj ? window.Conj.drills(g.drill, cardsUpTo(g.lesson), examples, undefined, { show: inExercise }) : [];
+      // Sentence exercises (what a teacher gives): A = word given + form, then the authored ones,
+      // traps, B = only the Vietnamese sentence (recall the word and conjugate), then the rest.
+      const conj = g.drill && window.Conj ? window.Conj.sentenceDrills(g.drill, cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { show: c => inExercise(c, g.lesson) }) : [];
       const byLevel = n => conj.filter(x => x.level === n);
-      const ordered = byLevel(1).concat(byLevel(2), g.exercises || [], byLevel(3), byLevel(4), generated);
+      const ordered = byLevel(1).concat(g.exercises || [], byLevel(3), byLevel(4), generated);
       const startExercises = () => {
         $('ex-head').hidden = false; $('exercises').hidden = false; $('ex-gate').innerHTML = '';
         exerciseBlock(ordered, states => {
@@ -870,8 +891,7 @@
     const grammarDrills = id => {
       const g = itemById(id);
       if (!g || !g.drill || !window.Conj) return [];
-      const all = window.Conj.drills(Object.assign({}, g.drill, { counts: { l1: 0, l2: 2, l3: 1, l4: 2 } }), cardsUpTo(g.lesson), g.examples || [], undefined, { show: inExercise });
-      return all.filter(x => x.level >= 2);
+      return window.Conj.sentenceDrills(Object.assign({}, g.drill, { sentenceCounts: { a: 2, b: 2, traps: 1 } }), cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { show: c => inExercise(c, g.lesson) });
     };
     day.parts.forEach(p => {
       if (p.cardIds) p.cardIds.forEach(id => { const q = vocabQ(id, p.kind === 'kanji'); if (q) qs.push(q); });

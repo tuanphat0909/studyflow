@@ -105,3 +105,31 @@ test('graded drills: 4 levels, whole-word answers, level 2 reviews other words, 
   assert.equal(new Set(list.map(x => x.q)).size, list.length, 'no duplicates');
   assert.ok(l1Words.length === 4);
 });
+
+test('sentence drills: A gives the word and form, B gives only Vietnamese; answers stay hidden', () => {
+  const K = require('../src/core/check.js');
+  const pool = [['広い', 'ひろい', 'Rộng'], ['面白い', 'おもしろい', 'Hay'], ['静か（な）', 'しずか', 'Yên tĩnh'], ['いい', '', 'Tốt']]
+    .map(([front, reading, back], i) => ({ id: 'w' + i, front, reading, back, tags: ['Bài 4'] }));
+  const sentences = [
+    ['この へやは ひろいです。', 'Phòng này rộng.'],
+    ['えいがは おもしろくないです。', 'Phim không hay.'],
+    ['この まちは しずかじゃありません。', 'Thành phố này không yên tĩnh.'],
+    ['しずかな こうえんです。', 'Là công viên yên tĩnh.'],
+  ];
+  const list = C.sentenceDrills({ kinds: ['i', 'na'], forms: ['neg'] }, pool, sentences, () => 0.4, { show: c => C.kana(c) });
+  const A = list.filter(x => x.level === 1);
+  const B = list.filter(x => x.level === 4);
+  assert.ok(A.length >= 1 && B.length >= 2, JSON.stringify(list.map(x => x.q)));
+  B.forEach(x => {
+    assert.match(x.vi, /không/, 'B uses sentences already in the negative, so the Vietnamese matches');
+    assert.ok(!/Dùng:/.test(x.vi), 'B does not give the word');
+  });
+  A.forEach(x => assert.match(x.vi, /^Dùng: .+ · chia phủ định/));
+  // the affirmative "ひろいです" was turned into the negative; "しずかな こうえん" (not a predicate) was not
+  assert.ok(list.some(x => x.q === 'この へやは {ひろくないです|ひろくありません|広くないです|広くありません}。'));
+  assert.ok(!list.some(x => x.q.startsWith('{しずか')));
+  list.filter(x => x.type === 'cloze').forEach(x => {
+    const c = K.parseCloze(x.q);
+    assert.ok(c.blanks.every(b => K.checkText(b[0], b)), x.q);
+  });
+});
