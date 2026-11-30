@@ -21,8 +21,9 @@
       </div>
       <div class="top-actions">
         <button id="btn-notify" class="btn ghost" type="button" hidden>Bật thông báo</button>
-        <button id="btn-plan" class="btn ghost" type="button" title="Tạo kế hoạch học từ tài liệu">Lập kế hoạch</button>
-        <button id="btn-settings" class="btn" type="button">Cài đặt</button>
+        <button id="btn-theme" class="icon-btn theme-btn" type="button" title="Đổi giao diện sáng / tối" aria-label="Đổi giao diện sáng hoặc tối"></button>
+        <button id="btn-plan" class="btn ghost" type="button" title="Tạo kế hoạch học từ tài liệu"><img class="emo" src="../../assets/emoji/calendar.png" alt="">Lập kế hoạch</button>
+        <button id="btn-settings" class="btn" type="button"><img class="emo" src="../../assets/emoji/gear.png" alt="">Cài đặt</button>
       </div>
     </header>
 
@@ -51,12 +52,11 @@
 
       <div class="side">
         <section class="card" id="review-card" hidden>
-          <div class="card-head"><h2>Ôn tập hôm nay</h2><span id="streak" class="streak"></span></div>
+          <div class="card-head"><h2><img class="emo h" src="../../assets/emoji/brain.png" alt="">Ôn tập hôm nay</h2><span id="streak" class="streak"></span></div>
           <div id="review-list" class="stats"></div>
-          <p class="muted small note">Thẻ đến hạn là thẻ sắp quên: ôn đúng lúc này nhớ lâu nhất. Đã thuộc = trả lời đúng liên tiếp đủ để giãn ra 7–14 ngày.</p>
         </section>
         <aside class="card">
-          <div class="card-head"><h2>Tiến độ tuần</h2><span id="week-total" class="muted small"></span></div>
+          <div class="card-head"><h2><img class="emo h" src="../../assets/emoji/trophy.png" alt="">Tiến độ tuần</h2><span id="week-total" class="muted small"></span></div>
           <div id="stats" class="stats"></div>
           <p id="ratio-note" class="muted small note"></p>
           <p class="muted small note">Tick ô bên phải mỗi buổi khi học xong. Thanh tiến độ cho thấy bạn theo kịp lịch tới đâu.</p>
@@ -104,6 +104,7 @@
 
   <div id="toasts" class="toasts" aria-live="assertive"></div>
   <script src="storage.js"></script>
+  <script src="ui-fx.js"></script>
 
   <script src="../core/scheduler.js"></script>
   <script src="../core/planner.js"></script>

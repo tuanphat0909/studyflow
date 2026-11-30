@@ -454,8 +454,12 @@
     const start = parseDate(s.startDate);
     const base = { date: day, key, isSchool: isSchoolDay(day, s) };
     if (start && day < start) return Object.assign(base, { beforeStart: true, blocks: [], capacity: 0, unplaced: [] });
-    const { blocks, unplaced } = dayLayout(day, s);
-    const capacity = assignDay(blocks, day, s, carry);
+    // One-off changes for a single date (e.g. { '2026-11-30': { eveningStart: '18:00' } }) win
+    // over the normal settings for that day only.
+    const over = s.dayOverrides && s.dayOverrides[key];
+    const ds = over ? Object.assign({}, s, over) : s;
+    const { blocks, unplaced } = dayLayout(day, ds);
+    const capacity = assignDay(blocks, day, ds, carry);
     // Study ids are "date:subject:nth" rather than a start time, so a session marked
     // done stays done when the user later shifts the evening by half an hour.
     const seen = {};
