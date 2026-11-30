@@ -135,3 +135,65 @@ test('distractors never come from outside the given (curriculum) pool and are sh
   }
   assert.ok(positions.size > 1, 'right answer always in the same place');
 });
+
+// ---------- answering a spoken question about yourself ----------
+const gakusei = { type: 'yn', noun: true, noFree: true, q: 'がくせいですか。', yes: ['がくせいです'], no: ['がくせいでは ありません', 'がくせいじゃ ありません'] };
+const qaCards = [{ id: 'g', front: '学生', reading: 'がくせい', back: 'Sinh viên' }];
+
+test('yes/no question: both true answers are accepted, kanji counts as its reading', () => {
+  for (const a of ['はい、がくせいです。', 'はい、そうです', 'いいえ、がくせいじゃありません。', 'いいえ、がくせいではありません', 'いいえ、ちがいます', 'はい、学生です。', 'いいえ、かいしゃいんです。'])
+    assert.equal(D.checkQa(gakusei, a, qaCards).ok, true, a);
+});
+
+test('yes/no question: the exact mistake is named', () => {
+  assert.match(D.checkQa(gakusei, 'がくせいです').problem, /はい .*いいえ/);
+  assert.match(D.checkQa(gakusei, 'はい、がくせいではありません').problem, /khẳng định/);
+  assert.match(D.checkQa(gakusei, 'いいえ、がくせいです').problem, /phủ định/);
+  assert.match(D.checkQa(gakusei, 'いいえ、がくせいありません').problem, /では/);
+  assert.equal(D.checkQa(gakusei, '').ok, false);
+});
+
+test('verb yes/no question and question-word question', () => {
+  const verb = { type: 'yn', q: 'テニスを しますか。', yes: ['します', 'テニスを します'], no: ['しません', 'テニスは しません'] };
+  assert.equal(D.checkQa(verb, 'はい、します').ok, true);
+  assert.equal(D.checkQa(verb, 'いいえ、しません。').ok, true);
+  assert.equal(D.checkQa(verb, 'いいえ、します').ok, false);
+  const wh = { type: 'wh', q: 'おくには どちらですか。', models: ['ベトナムです。'], end: ['です'] };
+  assert.equal(D.checkQa(wh, 'ベトナムです').ok, true);
+  assert.match(D.checkQa(wh, 'はい、ベトナムです').problem, /không trả lời bằng はい/);
+  assert.match(D.checkQa(wh, 'ベトナム').problem, /です/);
+  assert.deepEqual(D.checkQa(wh, 'x').models, ['ベトナムです。']);
+});
+
+// ---------- "which sentence means …?": near misses, not random sentences ----------
+const b1 = [
+  { id: 'a', front: 'きょうし', reading: '', back: 'Giáo viên', tags: ['Bài 1', 'Nghề'] },
+  { id: 'b', front: 'かいしゃいん', reading: '', back: 'Nhân viên công ty', tags: ['Bài 1', 'Nghề'] },
+  { id: 'c', front: 'しゃいん', reading: '', back: 'Nhân viên', tags: ['Bài 1', 'Nghề'] },
+  { id: 'd', front: 'いしゃ', reading: '', back: 'Bác sĩ', tags: ['Bài 1', 'Nghề'] },
+  { id: 'e', front: 'がくせい', reading: '', back: 'Học sinh', tags: ['Bài 1', 'Nghề'] },
+];
+
+test('near misses keep the sentence and change one thing, so the whole sentence must be read', () => {
+  const jp = 'やまださんは きょうしでは ありません。かいしゃいんです。';
+  for (let i = 0; i < 20; i++) {
+    const wrong = D.nearMisses(jp, b1, [], 3);
+    assert.equal(wrong.length, 3);
+    assert.ok(!wrong.includes(jp));
+    wrong.forEach(w => assert.ok(w.startsWith('やまださん'), 'every option keeps the name: ' + w));
+    assert.ok(wrong.includes('やまださんは きょうしです。かいしゃいんです。'), 'negation flipped');
+    wrong.forEach(w => assert.ok(!/。しゃいんです|かいしゃしゃいん|かいいしゃ/.test(w), 'no word cut in half: ' + w));
+  }
+});
+
+test('pick question: right sentence inside, 4 distinct options', () => {
+  const q = D.pickQuestion(['わたしも がくせいです。', 'Tôi cũng là học sinh.'], b1, [], 'pick');
+  assert.equal(q.options.length, 4);
+  assert.equal(new Set(q.options).size, 4);
+  assert.equal(q.options[q.answer], 'わたしも がくせいです。');
+});
+
+test('a swapped word uses the same script as the sentence (no kanji inside an all-kana sentence)', () => {
+  const mixed = b1.concat([{ id: 'k', front: '社員', reading: 'しゃいん', back: 'Nhân viên', tags: ['Bài 1', 'Nghề'] }]);
+  for (let i = 0; i < 30; i++) D.nearMisses('わたしは きょうしです。', mixed, [], 3).forEach(w => assert.ok(!/[一-鿿]/.test(w), w));
+});

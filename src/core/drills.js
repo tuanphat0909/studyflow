@@ -155,6 +155,76 @@
     return { type: 'choice', kind: 'word', q: 'Trong câu 「' + jp + '」, từ 「' + plainWord(hit.front) + '」 nghĩa là:', options: q.options, answer: q.answer };
   }
 
+  /*
+   * Wrong options for "which sentence means …?" that differ from the right sentence in ONE place:
+   * affirmative ↔ negative, one lesson word swapped for a confusable lesson word, も ↔ は, へ ↔ で.
+   * Random other sentences were too easy (spot one name, skip reading); a near miss forces the
+   * learner to read the whole sentence and check the grammar. Falls back to the most similar
+   * sentences from the pool.
+   */
+  const FLIPS = [
+    [/では ありません|じゃ ありません|ではありません|じゃありません/, 'です'],
+    [/くなかったです/, 'かったです'],
+    [/かったです/, 'くなかったです'],
+    [/ませんでした/, 'ました'],
+    [/ました(?!ん)/, 'ませんでした'],
+    [/ません(?!でした)/, 'ます'],
+    [/ます(?![ん])/, 'ません'],
+    [/(\S)です/, '$1では ありません'],
+  ];
+  function bigrams(t) { const s = t.replace(/\s/g, ''); const out = new Set(); for (let i = 0; i < s.length - 1; i++) out.add(s.slice(i, i + 2)); return out; }
+  function similarity(a, b) { const x = bigrams(a); const y = bigrams(b); let both = 0; x.forEach(g => { if (y.has(g)) both++; }); return both / Math.max(1, x.size + y.size - both); }
+
+  function nearMisses(jp, cards, pool, n) {
+    const want = n || 3;
+    const groups = { flip: [], word: [], particle: [] };
+    for (const [re, to] of FLIPS) {
+      if (re.test(jp)) { groups.flip.push(jp.replace(re, to)); break; }
+    }
+    // Lesson words in the sentence, longest first; a word inside an already matched one
+    // (しゃいん inside かいしゃいん) is skipped, so a swap never cuts a word in half.
+    const hits = [];
+    (cards || []).forEach(card => {
+      const form = [plainWord(card.front), plainWord(card.reading || '')].find(w => w.length >= 2 && jp.includes(w));
+      if (form) hits.push({ card, form, kind: form === plainWord(card.front) ? 'word' : 'reading' });
+    });
+    hits.sort((a, b) => b.form.length - a.form.length);
+    const used = [];
+    hits.forEach(({ card, form, kind }) => {
+      if (used.some(u => u.includes(form))) return;
+      used.push(form);
+      const q = choice(card, cards, kind);
+      // Same script as the sentence: a kanji word inside an all-kana sentence would stand out.
+      const sameScript = w => {
+        if (KANJI.test(jp) || !KANJI.test(w)) return w;
+        const c = cards.find(x => plainWord(x.front) === w);
+        return c && c.reading ? plainWord(c.reading).replace(/[（(][^）)]*[）)]/g, '') : '';
+      };
+      q.options.filter((_, k) => k !== q.answer).map(sameScript)
+        .filter(w => w && w.length >= 2 && !w.includes(form) && !form.includes(w))
+        .slice(0, 2).forEach(w => groups.word.push(jp.replace(form, w)));
+    });
+    if (/(\S)も(\s)/.test(jp)) groups.particle.push(jp.replace(/(\S)も(\s)/, '$1は$2'));
+    else if (/(\S)は(\s)/.test(jp)) groups.particle.push(jp.replace(/(\S)は(\s)/, '$1も$2'));
+    if (/(\S)へ(\s)/.test(jp)) groups.particle.push(jp.replace(/(\S)へ(\s)/, '$1で$2'));
+    const seen = new Set([jp]);
+    const out = [];
+    const take = list => { for (const v of shuffle(list)) { if (out.length >= want) return; if (!seen.has(v)) { seen.add(v); out.push(v); return; } } };
+    // One of each kind first, so the options test different things, then fill up.
+    ['flip', 'word', 'particle'].forEach(k => take(groups[k]));
+    shuffle(groups.flip.concat(groups.word, groups.particle)).forEach(v => { if (out.length < want && !seen.has(v)) { seen.add(v); out.push(v); } });
+    (pool || []).map(x => (Array.isArray(x) ? x[0] : x)).filter(x => x && !seen.has(x))
+      .sort((a, b) => similarity(jp, b) - similarity(jp, a))
+      .forEach(x => { if (out.length < want && !seen.has(x)) { seen.add(x); out.push(x); } });
+    return out;
+  }
+  function pickQuestion(example, cards, pool, kind) {
+    const options = shuffle([example[0]].concat(nearMisses(example[0], cards, pool, 3)));
+    return kind === 'listen'
+      ? { type: 'listen', kind: 'listen', audio: example[0], q: 'Nghe và chọn câu bạn nghe được', options, answer: options.indexOf(example[0]) }
+      : { type: 'choice', kind: 'pick', q: '「' + example[1] + '」 là câu nào?', options, answer: options.indexOf(example[0]) };
+  }
+
   function fromExamples(grammar, cards, otherExamples) {
     const examples = (grammar.examples || []).filter(e => e && e[0]);
     const marks = markers(grammar.form);
@@ -164,10 +234,8 @@
       const c = markerCloze(e, marks);
       if (c) out.push(c);
       if (sentencePool.length >= 4) {
-        const opts = shuffle([e[0]].concat(shuffle(sentencePool.filter(x => x[0] !== e[0])).slice(0, 3).map(x => x[0])));
-        out.push({ type: 'choice', kind: 'pick', q: '「' + e[1] + '」 là câu nào?', options: opts, answer: opts.indexOf(e[0]) });
-        const opts2 = shuffle(opts);
-        out.push({ type: 'listen', kind: 'listen', audio: e[0], q: 'Nghe và chọn câu bạn nghe được', options: opts2, answer: opts2.indexOf(e[0]) });
+        out.push(pickQuestion(e, cards, sentencePool, 'pick'));
+        out.push(pickQuestion(e, cards, sentencePool, 'listen'));
       }
       const w = vocabInSentence(e, cards);
       if (w) out.push(w);
@@ -175,5 +243,55 @@
     return out;
   }
 
-  return { choice, typeAccept, kanjiParts, matchSet, reorder, checkReorder, ruby, plainWord, shuffle, markers, markerCloze, vocabInSentence, fromExamples };
+  // ---------- answer a spoken question about yourself (free answer, checked for structure) ----------
+  /*
+   * qa item: { type: 'yn', q, vi, yes: [...], no: [...], noFree } — yes/no question; yes/no hold the
+   *   accepted continuations after はい、/いいえ、 (e.g. 'がくせいです'); noFree also accepts
+   *   いいえ + any "X です" (correcting with the true information: いいえ、ベトナムじんです).
+   * or { type: 'wh', q, vi, models: [...], end: ['です'] } — question word: the content is the
+   *   learner's own, so only the shape is checked; models are shown to compare.
+   * cards: lesson vocabulary, so answers typed in kanji are read as their kana.
+   */
+  const QA_STRIP = /[\s、。，．,.!！?？「」『』　]/g;
+  function qaNorm(text, cards) {
+    let t = String(text || '').normalize('NFKC');
+    (cards || []).filter(c => c.reading && KANJI.test(plainWord(c.front)))
+      .sort((a, b) => plainWord(b.front).length - plainWord(a.front).length)
+      .forEach(c => { t = t.split(plainWord(c.front)).join(plainWord(c.reading).replace(/[（(][^）)]*[）)]/g, '')); });
+    return t.replace(QA_STRIP, '').replace(/じゃ/g, 'では');
+  }
+  function qaModels(item) {
+    if (item.type === 'wh') return item.models || [];
+    return [(item.yes || [])[0] && 'はい、' + item.yes[0], (item.no || [])[0] && 'いいえ、' + item.no[0]].filter(Boolean);
+  }
+  function checkQa(item, text, cards) {
+    const a = qaNorm(text, cards);
+    const models = qaModels(item);
+    const res = (ok, problem) => ({ ok, problem: problem || '', models });
+    if (!a) return res(false, 'Chưa nhập câu trả lời.');
+    const yesNo = /^(はい|いいえ|ええ)/.exec(a);
+    if (item.type === 'wh') {
+      if (yesNo) return res(false, 'Câu hỏi có từ để hỏi (なん, どこ, いつ, だれ…) không trả lời bằng はい/いいえ: nói thẳng thông tin.');
+      const ends = (item.end || ['です']).map(e => qaNorm(e));
+      if (!ends.some(e => a.endsWith(e))) return res(false, 'Câu trả lời cần kết thúc bằng ' + (item.end || ['です']).join(' / ') + ' (lịch sự, cùng thì với câu hỏi).');
+      return res(true);
+    }
+    if (!yesNo) return res(false, 'Câu hỏi có/không: mở đầu bằng はい (có) hoặc いいえ (không).');
+    const rest = a.slice(yesNo[0].length);
+    const yes = (item.yes || []).map(x => qaNorm(x, cards)).concat(item.noun ? ['そうです'] : []);
+    const no = (item.no || []).map(x => qaNorm(x, cards)).concat(item.noun ? ['ちがいます'] : []);
+    const negative = /ません|なかった|くない/.test(rest);
+    if (yesNo[1] !== 'いいえ') {
+      if (yes.some(y => rest.startsWith(y))) return res(true);
+      if (negative) return res(false, 'はい đi với câu khẳng định. Muốn phủ định thì mở đầu bằng いいえ.');
+      return res(false, 'Sau はい, nhắc lại đúng phần được hỏi ở dạng khẳng định.');
+    }
+    if (no.some(n => rest.startsWith(n))) return res(true);
+    if (item.noFree && /です$/.test(rest) && !yes.some(y => rest.startsWith(y))) return res(true);
+    if (yes.some(y => rest.startsWith(y))) return res(false, 'いいえ thì phải chia phủ định (〜ではありません / 〜ません), không giữ nguyên câu khẳng định.');
+    if (item.noun && /ありません/.test(rest) && !/ではありません/.test(rest)) return res(false, 'Danh từ phủ định là N では／じゃ ありません (thiếu では).');
+    return res(false, 'Chưa đúng mẫu phủ định. So với câu mẫu bên dưới.');
+  }
+
+  return { choice, typeAccept, kanjiParts, matchSet, reorder, checkReorder, ruby, plainWord, shuffle, markers, markerCloze, vocabInSentence, fromExamples, checkQa, qaModels, nearMisses, pickQuestion };
 });

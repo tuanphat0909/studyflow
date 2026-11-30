@@ -438,7 +438,7 @@
     $('lesson-main').innerHTML = back() +
       '<section class="card"><div class="card-head"><h2>' + esc(g.title) + '</h2>' +
       '<div class="foot-group"><span class="muted small">' + esc(g.lesson || '') + '</span></div></div>' +
-      '<div class="chips mode-chips">' + GRAMMAR_MODES.map(([k, v]) => '<span class="chip"><button type="button" data-gmode="' + k + '" aria-pressed="' + (k === mode) + '">' + esc(v) + '</button></span>').join('') + '</div>' +
+      '<div class="chips mode-chips">' + GRAMMAR_MODES.concat((g.qa || []).length ? [['qa', 'Nghe & trả lời']] : []).map(([k, v]) => '<span class="chip"><button type="button" data-gmode="' + k + '" aria-pressed="' + (k === mode) + '">' + esc(v) + '</button></span>').join('') + '</div>' +
       '<div id="gbody"></div></section>';
     handlers.gmode = m => renderGrammar(part, key, m);
     const body = $('gbody');
@@ -497,13 +497,55 @@
     if (mode === 'pick') {
       const pool = examples.concat(sameLesson);
       if (pool.length < 4) { body.innerHTML = '<p class="muted">Chưa đủ câu để làm trắc nghiệm.</p>'; return; }
-      const qs = Dr.shuffle(examples).map(e => {
-        const wrong = Dr.shuffle(pool.filter(x => x[0] !== e[0])).slice(0, 3).map(x => x[0]);
-        const options = Dr.shuffle([e[0], ...wrong]);
-        return { type: 'choice', q: '“' + e[1] + '” là câu nào?', options, answer: options.indexOf(e[0]) };
-      });
+      const lessonCards = cards.filter(c => c.tags[0] === g.lesson);
+      const qs = Dr.shuffle(examples).map(e => Dr.pickQuestion(e, lessonCards.length >= 4 ? lessonCards : cards, pool, 'pick'));
       body.innerHTML = '<div class="card-head"><h3>Chọn câu tiếng Nhật đúng nghĩa</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>';
       exerciseBlock(qs, () => {});
+      return;
+    }
+
+    if (mode === 'qa') {
+      // Listen to a question about yourself and answer it in a blank box. Yes/no questions are
+      // checked fully (はい/いいえ must match the form); question-word answers are personal, so
+      // only their shape is checked and model answers are shown to compare.
+      const items = Dr.shuffle(g.qa || []);
+      const lessonCards = cards.filter(c => c.tags[0] === g.lesson);
+      let n = 0;
+      let right = 0;
+      const draw = (shown, result) => {
+        const it = items[n];
+        body.innerHTML = '<p class="muted small">Câu ' + (n + 1) + '/' + items.length + ' · đúng ' + right +
+          ' · Nghe câu hỏi rồi trả lời <strong>về chính bạn</strong> (gõ hiragana hoặc kanji đều được).</p>' +
+          '<div class="flash"><button type="button" class="speak big-speak" data-speak="' + esc(it.q) + '">🔊 Nghe câu hỏi</button>' +
+          (shown ? '<div class="front long">' + esc(it.q) + '</div><div class="reading">' + esc(it.vi || '') + '</div>'
+            : '<div class="actions"><button type="button" class="btn ghost small" data-qashow="1">Hiện câu hỏi</button></div>') + '</div>' +
+          '<input class="answer type-answer" id="qa-answer" autocomplete="off" placeholder="はい、… / いいえ、…"' + (result ? ' disabled value="' + esc(result.text) + '"' : '') + '>' +
+          (result
+            ? '<p class="' + (result.ok ? 'ok' : 'no') + '">' + (result.ok ? '✓ Đúng mẫu' : '✗ ' + esc(result.problem)) + '</p>' +
+              '<p class="small"><strong>Câu trả lời mẫu:</strong><br>' + result.models.map(esc).join('<br>') + '</p>' +
+              '<div class="actions"><button type="button" class="btn" data-qanext="1">Câu tiếp (Enter)</button></div>'
+            : '<div class="actions"><button type="button" class="btn" data-qacheck="1">Kiểm tra (Enter)</button></div>');
+        if (!result && !shown) speak(it.q);
+        const inp = $('qa-answer');
+        if (inp && !result) inp.focus();
+      };
+      handlers.qashow = () => draw(true);
+      handlers.qacheck = () => {
+        const text = ($('qa-answer') || {}).value || '';
+        const r = Dr.checkQa(items[n], text, lessonCards.length ? lessonCards : cards);
+        if (r.ok) right++;
+        draw(true, Object.assign({ text }, r));
+      };
+      handlers.qanext = () => {
+        n++;
+        if (n >= items.length) {
+          if (!progress().done[key]) markDone(key);
+          body.innerHTML = '<div class="summary"><div class="big">' + right + '/' + items.length + '</div><p>Xong. Lần sau thử trả lời không bấm "Hiện câu hỏi", chỉ nghe.</p></div>';
+          return;
+        }
+        draw(false);
+      };
+      draw(false);
       return;
     }
 
@@ -690,7 +732,7 @@
   }
 
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-section],[data-act],[data-go],[data-check],[data-choice],[data-diag],[data-speak],[data-next-step],[data-open],[data-vmode],[data-furi],[data-card],[data-reveal],[data-mleft],[data-mright],[data-opt],[data-typecheck],[data-qnext],[data-gmode],[data-pick],[data-unpick],[data-rcheck],[data-rnext],[data-sshow],[data-snext],[data-scope]');
+    const t = e.target.closest('[data-section],[data-act],[data-go],[data-check],[data-choice],[data-diag],[data-speak],[data-next-step],[data-open],[data-vmode],[data-furi],[data-card],[data-reveal],[data-mleft],[data-mright],[data-opt],[data-typecheck],[data-qnext],[data-gmode],[data-pick],[data-unpick],[data-rcheck],[data-rnext],[data-sshow],[data-snext],[data-scope],[data-qashow],[data-qacheck],[data-qanext]');
     if (!t) return;
     if (t.dataset.section) return openSection(t.dataset.section);
     const d = t.dataset;
@@ -708,6 +750,9 @@
     if (d.unpick !== undefined) return handlers.unpick(Number(d.unpick));
     if (d.rcheck) return handlers.rcheck();
     if (d.rnext) return handlers.rnext();
+    if (d.qashow) return handlers.qashow();
+    if (d.qacheck) return handlers.qacheck();
+    if (d.qanext) return handlers.qanext();
     if (d.sshow) return handlers.sshow();
     if (d.snext) return handlers.snext();
     if (d.scope) return handlers.scope(d.scope);
@@ -736,6 +781,8 @@
   document.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
     if (e.target.id === 'type-answer') return handlers.typecheck();
+    if (e.target.id === 'qa-answer') return handlers.qacheck();
+    if (document.querySelector('[data-qanext]') && !e.target.closest('input')) return handlers.qanext();
     if (!e.target.closest('input') && document.querySelector('[data-qnext]')) return handlers.qnext();
     const input = e.target.closest('input.blank, input.answer');
     if (input) handlers.check(Number(input.dataset.ex));
