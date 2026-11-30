@@ -197,7 +197,10 @@
   const cloze = (before, answers, after) => before + '{' + answers.join('|') + '}' + (after || '');
   const meaning = card => String(card.back || '').split(' · ')[0];
 
-  function drills(cfg, pool, examples, rnd) {
+  // opts.show(card): how a word is written in a question (default kanji + reading). Lessons pass
+  // kana-only for words whose kanji is not on the course's required Kanji list.
+  function drills(cfg, pool, examples, rnd, opts) {
+    const show = (opts && opts.show) || shownWord;
     const random = rnd || Math.random;
     const kinds = cfg.kinds || ['i', 'na'];
     const counts = Object.assign({ l1: 6, l2: 6, l3: 3, l4: 5 }, cfg.counts || {});
@@ -212,7 +215,7 @@
     // 1. word given
     pick(counts.l1).forEach(({ card, form }) => {
       const ans = withKanji(card, conjugate(card, form));
-      out.push({ type: 'cloze', level: 1, q: shownWord(card) + ' → ' + labelOf(card, form) + ': ' + cloze('', ans), vi: 'Chia cả từ (gõ hiragana). Nghĩa: ' + meaning(card) });
+      out.push({ type: 'cloze', level: 1, q: show(card) + ' → ' + labelOf(card, form) + ': ' + cloze('', ans), vi: 'Chia cả từ (gõ hiragana). Nghĩa: ' + meaning(card) });
     });
     // 2. meaning only
     shuffled(pick(Math.min(counts.l2, words.length * cfg.forms.length), counts.l1), random).forEach(({ card, form }) => {
@@ -226,7 +229,7 @@
       const wrong = shuffled(traps(card, form), random).slice(0, 3);
       if (!right || wrong.length < 2) return;
       const options = shuffled([right].concat(wrong), random);
-      out.push({ type: 'choice', level: 3, q: shownWord(card) + ' → ' + labelOf(card, form) + ': cách chia đúng là', options, answer: options.indexOf(right), why: 'Đúng: ' + right + '. Các lựa chọn khác là lỗi hay gặp.' });
+      out.push({ type: 'choice', level: 3, q: show(card) + ' → ' + labelOf(card, form) + ': cách chia đúng là', options, answer: options.indexOf(right), why: 'Đúng: ' + right + '. Các lựa chọn khác là lỗi hay gặp.' });
     });
     // 4. real sentences of the lesson with the whole predicate blanked
     const forms = [];
@@ -242,7 +245,7 @@
       usedSentence.add(jp);
       const ans = withKanji(hit.card, conjugate(hit.card, hit.form));
       // Blank every occurrence: an answer repeated later in the sentence would give it away.
-      out.push({ type: 'cloze', level: 4, q: jp.split(hit.text).join(' ').replace(/ /g, () => '{' + ans.join('|') + '}'), vi: 'Gợi ý: ' + meaning(hit.card) + ' · ' + labelOf(hit.card, hit.form) + (vi ? ' — ' + vi : '') });
+      out.push({ type: 'cloze', level: 4, q: jp.split(hit.text).join('{' + ans.join('|') + '}'), vi: 'Gợi ý: ' + meaning(hit.card) + ' · ' + labelOf(hit.card, hit.form) + (vi ? ' — ' + vi : '') });
     });
     // no two identical questions
     const seenQ = new Set();

@@ -95,6 +95,15 @@
     $('lesson-actions').innerHTML = '';
   }
 
+  // In exercises and tests a word is written in kana; only words on the course's required Kanji
+  // list keep their kanji (vocabulary study itself still shows kanji with furigana).
+  let requiredKanji = null;
+  function inExercise(card) {
+    if (!requiredKanji) requiredKanji = new Set(cards.filter(c => c.tags.includes('Kanji')).map(c => Dr.plainWord(c.front)));
+    const front = Dr.plainWord(card.front);
+    return requiredKanji.has(front) ? front : (Dr.plainWord(card.reading || '') || front);
+  }
+
   // Vocabulary learned up to (and including) a lesson: what conjugation drills may use.
   function cardsUpTo(lesson) {
     const order = [];
@@ -594,7 +603,7 @@
       const generated = cappedGenerated(Dr.shuffle(Dr.fromExamples(g, lessonCards.length >= 4 ? lessonCards : cards, sameLesson)));
       // Easy → hard: conjugate a given word, recall the word from its meaning and conjugate it,
       // the authored exercises, traps, whole predicate in a real sentence, then sentence drills.
-      const conj = g.drill && window.Conj ? window.Conj.drills(g.drill, cardsUpTo(g.lesson), examples) : [];
+      const conj = g.drill && window.Conj ? window.Conj.drills(g.drill, cardsUpTo(g.lesson), examples, undefined, { show: inExercise }) : [];
       const byLevel = n => conj.filter(x => x.level === n);
       const ordered = byLevel(1).concat(byLevel(2), g.exercises || [], byLevel(3), byLevel(4), generated);
       const startExercises = () => {
@@ -821,7 +830,7 @@
     // The test covers EVERYTHING learned today: one question per word and per kanji, every grammar
     // point, every problem type, plus a few items from earlier days. A word written with kanji is
     // shown without its reading (reading it is part of what is tested).
-    const shown = c => Dr.plainWord(c.front);
+    const shown = c => (c.tags.includes('Kanji') ? Dr.plainWord(c.front) : inExercise(c));
     let flip = false;
     const vocabQ = (id, isKanjiCard) => {
       const q = vocabQuestion(id, isKanjiCard);
@@ -844,7 +853,8 @@
         const q = Dr.choice(c, pool, 'meaning');
         return { type: 'choice', q: shown(c) + ' nghĩa là:', options: q.options, answer: q.answer, cardId: c.id };
       }
-      const q = Dr.choice(c, pool, 'word');
+      const asKana = x => Object.assign({}, x, { front: inExercise(x) });
+      const q = Dr.choice(asKana(c), pool.map(asKana), 'word');
       return { type: 'choice', q: '「' + c.back + '」 tiếng Nhật là:', options: q.options, answer: q.answer, cardId: c.id };
     };
     const fromItem = (id, n) => { const it = itemById(id); return it ? shuffle(it.exercises || []).slice(0, n) : []; };
@@ -860,7 +870,7 @@
     const grammarDrills = id => {
       const g = itemById(id);
       if (!g || !g.drill || !window.Conj) return [];
-      const all = window.Conj.drills(Object.assign({}, g.drill, { counts: { l1: 0, l2: 2, l3: 1, l4: 2 } }), cardsUpTo(g.lesson), g.examples || []);
+      const all = window.Conj.drills(Object.assign({}, g.drill, { counts: { l1: 0, l2: 2, l3: 1, l4: 2 } }), cardsUpTo(g.lesson), g.examples || [], undefined, { show: inExercise });
       return all.filter(x => x.level >= 2);
     };
     day.parts.forEach(p => {
