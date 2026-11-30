@@ -415,14 +415,49 @@
       $('ex-progress').textContent = done + '/' + list.length + ' câu · đúng ' + states.filter(s => s.result).length;
       if (done === list.length && onAllDone) onAllDone(states);
     };
-    handlers.check = idx => { gradeExercise(list[idx], idx, states[idx]); draw(); };
-    handlers.choice = (idx, k) => { const st = states[idx]; if (st.result !== undefined) return; st.picked = k; st.result = k === list[idx].answer; draw(); };
+    // Keyboard flow: after an answer the next unanswered exercise gets the focus (its first blank,
+    // or the question itself so keys 1–4 pick an option), and the right Japanese is read aloud.
+    const nextOpen = from => { for (let j = from; j < list.length; j++) if (states[j].result === undefined) return j; for (let j = 0; j < from; j++) if (states[j].result === undefined) return j; return -1; };
+    const focusOn = j => {
+      if (j < 0) return;
+      const wrap = $('exercises').children[j];
+      if (!wrap) return;
+      wrap.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const inp = wrap.querySelector('input:not([disabled])');
+      if (inp) inp.focus(); else if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    };
+    const sayAnswer = ex => {
+      if (ex.say) return speak(ex.say);
+      if (ex.type === 'cloze') { const c = K.parseCloze(ex.q); speak(c.parts.map((t, b) => t + (c.blanks[b] ? c.blanks[b][0] : '')).join('')); }
+    };
+    handlers.check = idx => { gradeExercise(list[idx], idx, states[idx]); draw(); sayAnswer(list[idx]); focusOn(nextOpen(idx + 1)); };
+    handlers.choice = (idx, k) => {
+      const st = states[idx];
+      if (st.result !== undefined) return;
+      st.picked = k;
+      st.result = k === list[idx].answer;
+      draw();
+      sayAnswer(list[idx]);
+      focusOn(nextOpen(idx + 1));
+    };
+    // Keys 1–4: answer the first open multiple-choice question; Enter outside a field: go to the next blank.
+    handlers.keyChoice = n => {
+      const j = nextOpen(0);
+      if (j < 0) return false;
+      if (!list[j].options) { focusOn(j); return true; } // a blank to type in: go there instead
+      if (n >= list[j].options.length) return false;
+      handlers.choice(j, n);
+      return true;
+    };
+    handlers.focusNext = () => focusOn(nextOpen(0));
     handlers.diag = (idx, step, same) => {
       const st = states[idx];
       if (same) { st.diag = step + 1; if (st.diag >= list[idx].steps.length) st.diagFound = undefined; } else st.diagFound = step;
       draw();
     };
     draw();
+    const first = nextOpen(0);
+    if (first >= 0 && !list[first].options) { const inp = $('exercises').children[first].querySelector('input'); if (inp) inp.focus(); }
     return states;
   }
 
@@ -580,8 +615,11 @@
         : '<div class="card-head"><h2>' + esc(t.title) + '</h2><span class="muted small">' + esc(t.lesson || '') + '</span></div>' +
           (t.terms && t.terms.length ? '<h3>Key terms <span class="muted small">· Thuật ngữ</span></h3><table class="terms">' +
             t.terms.map(([en, vi]) => '<tr><th>' + esc(en) + '</th><td>' + esc(vi) + '</td></tr>').join('') + '</table>' : '') +
-          '<h3>Theory <span class="muted small">· Lý thuyết</span></h3><div class="form-box">' + (t.theory || []).map(x => '<div>' + esc(x) + '</div>').join('') + '</div>' +
-          (t.tips && t.tips.length ? '<h3>Tips <span class="muted small">· Mẹo</span></h3><ul class="tips">' + t.tips.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
+          // English first (the exam is in English), the Vietnamese translation small underneath.
+          '<h3>Theory <span class="muted small">· Lý thuyết</span></h3><div class="form-box">' + (t.theory || []).map((x, k) =>
+            '<div>' + esc(x) + ((t.theoryVi || [])[k] ? '<small class="vi-line">' + esc(t.theoryVi[k]) + '</small>' : '') + '</div>').join('') + '</div>' +
+          (t.tips && t.tips.length ? '<h3>Tips <span class="muted small">· Mẹo</span></h3><ul class="tips">' + t.tips.map((x, k) =>
+            '<li>' + esc(x) + ((t.tipsVi || [])[k] ? '<small class="vi-line">' + esc(t.tipsVi[k]) + '</small>' : '') + '</li>').join('') + '</ul>' : '') +
           '<h3>Worked examples <span class="muted small">· Ví dụ giải mẫu</span></h3>' + (t.examples || []).map((e, k) =>
             '<div class="worked"><p class="ex-q"><strong>Example ' + (k + 1) + '.</strong> ' + esc(e.q) + '</p><ol class="steps" data-worked="' + k + '">' +
             e.steps.map((s, n) => '<li' + (n > 0 ? ' hidden' : '') + '><span>' + esc(s.do) + '</span>' + (s.why ? '<span class="muted small"> · ' + esc(s.why) + '</span>' : '') + '</li>').join('') +
@@ -632,22 +670,53 @@
   // ---------- 15-minute end-of-session test ----------
   function testQuestions(day) {
     const qs = [];
-    const vocabQ = id => {
+    // The test covers EVERYTHING learned today: one question per word and per kanji, every grammar
+    // point, every problem type, plus a few items from earlier days. A word written with kanji is
+    // shown without its reading (reading it is part of what is tested).
+    const shown = c => Dr.plainWord(c.front);
+    let flip = false;
+    const vocabQ = (id, isKanjiCard) => {
+      const q = vocabQuestion(id, isKanjiCard);
+      // After answering, the word is read aloud so its sound sticks with its meaning.
+      if (q) { const c = cardById(id); q.say = Dr.plainWord(c.reading || c.front).replace(/[（(][^）)]*[）)]/g, ''); }
+      return q;
+    };
+    const vocabQuestion = (id, isKanjiCard) => {
       const c = cardById(id);
       if (!c) return null;
-      const q = Dr.choice(c, cards, 'meaning');
-      return { type: 'choice', q: Dr.plainWord(c.front) + (c.reading ? ' (' + c.reading + ')' : '') + ' nghĩa là:', options: q.options, answer: q.answer, cardId: c.id };
+      flip = !flip;
+      if (isKanjiCard) {
+        const kanjiPool = cards.filter(x => x.tags.includes('Kanji'));
+        const q = flip ? Dr.choice(c, kanjiPool, 'reading')
+          : Dr.choice(Object.assign({}, c, { back: Dr.kanjiParts(c).meaning }), kanjiPool.map(x => Object.assign({}, x, { back: Dr.kanjiParts(x).meaning })), 'meaning');
+        return { type: 'choice', q: shown(c) + (flip ? ' đọc là:' : ' nghĩa là:'), options: q.options, answer: q.answer, cardId: c.id };
+      }
+      const pool = cards.filter(x => !x.tags.includes('Kanji'));
+      if (flip) {
+        const q = Dr.choice(c, pool, 'meaning');
+        return { type: 'choice', q: shown(c) + ' nghĩa là:', options: q.options, answer: q.answer, cardId: c.id };
+      }
+      const q = Dr.choice(c, pool, 'word');
+      return { type: 'choice', q: '「' + c.back + '」 tiếng Nhật là:', options: q.options, answer: q.answer, cardId: c.id };
     };
     const fromItem = (id, n) => { const it = itemById(id); return it ? shuffle(it.exercises || []).slice(0, n) : []; };
+    const generatedFor = id => {
+      const g = itemById(id);
+      if (!g || !(g.examples || []).length) return [];
+      const lessonCards = cards.filter(c => c.tags[0] === g.lesson && !c.tags.includes('Kanji'));
+      const others = curriculum.items.filter(i => i.kind === 'grammar' && i.lesson === g.lesson && i.id !== g.id).flatMap(i => i.examples || []);
+      return shuffle(Dr.fromExamples(g, lessonCards.length >= 4 ? lessonCards : cards, others)).slice(0, 1);
+    };
     day.parts.forEach(p => {
-      if (p.cardIds) shuffle(p.cardIds).slice(0, 6).forEach(id => { const q = vocabQ(id); if (q) qs.push(q); });
-      if (p.kind === 'grammar') qs.push(...fromItem(p.ref, 3));
+      if (p.cardIds) p.cardIds.forEach(id => { const q = vocabQ(id, p.kind === 'kanji'); if (q) qs.push(q); });
+      if (p.kind === 'grammar') qs.push(...fromItem(p.ref, 2), ...generatedFor(p.ref));
       if (p.kind === 'topic') qs.push(...fromItem(p.ref, 2), ...(window.MathGen ? window.MathGen.generate(p.ref, 1) : []));
     });
     (day.testFrom ? day.testFrom.previous : []).forEach(ref => {
-      if (cardById(ref)) { const q = vocabQ(ref); if (q) qs.push(q); } else qs.push(...fromItem(ref, 1));
+      const c = cardById(ref);
+      if (c) { const q = vocabQ(ref, c.tags.includes('Kanji')); if (q) qs.push(q); } else qs.push(...fromItem(ref, 1));
     });
-    return qs;
+    return shuffle(qs);
   }
 
   function renderTest(day, key, minutes) {
@@ -655,7 +724,7 @@
     let left = (minutes || 15) * 60;
     $('lesson-main').innerHTML = back() + '<section class="card">' +
       '<div class="card-head"><h2>Kiểm tra cuối buổi</h2><span class="countdown" id="test-timer">' + (minutes || 15) + ':00</span></div>' +
-      '<p class="muted small">Câu hôm nay + vài câu ôn bài cũ. Câu sai sẽ vào Sổ lỗi sai để ôn lại.</p>' +
+      '<p class="muted small">Mọi từ, Kanji và mẫu ngữ pháp hôm nay (mỗi thứ ít nhất 1 câu) + vài câu ôn bài cũ. Câu sai sẽ vào Sổ lỗi sai để ôn lại.</p>' +
       '<div class="card-head"><h3>' + list.length + ' câu</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>' +
       '<div class="actions"><button type="button" class="btn" data-act="finish-test">Nộp bài</button></div></section>';
     const states = exerciseBlock(list, () => finish());
@@ -779,13 +848,26 @@
     if (e.target.dataset.checklist !== undefined && handlers.checklist) handlers.checklist(Number(e.target.dataset.checklist), e.target.checked);
   });
   document.addEventListener('keydown', e => {
+    const inField = e.target.closest && e.target.closest('input, textarea');
+    if (!inField && /^[1-4]$/.test(e.key)) {
+      const n = Number(e.key) - 1;
+      const opt = document.querySelector('#vbody [data-opt="' + n + '"]:not([disabled])');
+      if (opt) { opt.click(); return; }
+      if (document.getElementById('exercises') && handlers.keyChoice && handlers.keyChoice(n)) return;
+    }
     if (e.key !== 'Enter') return;
     if (e.target.id === 'type-answer') return handlers.typecheck();
     if (e.target.id === 'qa-answer') return handlers.qacheck();
     if (document.querySelector('[data-qanext]') && !e.target.closest('input')) return handlers.qanext();
     if (!e.target.closest('input') && document.querySelector('[data-qnext]')) return handlers.qnext();
     const input = e.target.closest('input.blank, input.answer');
-    if (input) handlers.check(Number(input.dataset.ex));
+    if (input && input.classList.contains('blank')) {
+      const blanks = [...document.querySelectorAll('input.blank[data-ex="' + input.dataset.ex + '"]')];
+      const after = blanks[blanks.indexOf(input) + 1];
+      if (after) { after.focus(); return; }
+    }
+    if (input) return handlers.check(Number(input.dataset.ex));
+    if (!inField && document.getElementById('exercises') && handlers.focusNext) handlers.focusNext();
   });
 
   async function boot() {

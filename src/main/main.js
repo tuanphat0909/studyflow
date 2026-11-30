@@ -29,6 +29,25 @@ function openStore() {
   const mirrorDir = packs && !ownDataDir ? path.join(path.dirname(packs), 'backups') : '';
   store = createStore({ dir: app.getPath('userData'), mirrorDir, today: localDay });
   storeState = store.load();
+  startupLog('start', {
+    version: app.getVersion(), argv: process.argv.slice(1), cwd: process.cwd(), userData: app.getPath('userData'),
+    store: { ok: storeState.ok, firstRun: Boolean(storeState.firstRun), keys: storeState.data ? Object.keys(storeState.data).length : 0,
+      evening: storeState.data && storeState.data['sf.settings'] ? storeState.data['sf.settings'].eveningStart : null,
+      recoveredFrom: storeState.recoveredFrom || '', error: storeState.error || '' },
+    packsDir: packs || '(default)',
+  });
+}
+
+// One line per event in <userData>/startup.log (last 300 lines): what each start and each page
+// actually saw. Two "blank schedule" reports could not be reproduced; next time there is evidence.
+function startupLog(event, info) {
+  try {
+    const file = path.join(app.getPath('userData'), 'startup.log');
+    const line = new Date().toISOString() + ' ' + event + ' ' + JSON.stringify(info) + '\n';
+    let old = '';
+    try { old = fs.readFileSync(file, 'utf8'); } catch (e) { /* first line */ }
+    fs.writeFileSync(file, old.split('\n').filter(Boolean).slice(-299).join('\n') + (old ? '\n' : '') + line);
+  } catch (e) { /* logging must never stop the app */ }
 }
 function broadcast(sender, key, value) {
   BrowserWindow.getAllWindows().forEach(w => {
@@ -350,6 +369,7 @@ function registerIpc() {
   ipcMain.handle('autostart:get', () => getAutostart());
   ipcMain.handle('autostart:set', (_event, enabled) => setAutostart(Boolean(enabled)));
   ipcMain.handle('app:info', () => ({ version: app.getVersion(), packaged: app.isPackaged }));
+  ipcMain.on('diag', (_e, info) => startupLog('page', info && typeof info === 'object' ? info : { info: String(info) }));
 }
 
 app.on('before-quit', () => { quitting = true; });

@@ -150,3 +150,32 @@ test('a short word inside a longer one does not count as used (ここ in ここ�
   assert.equal(re.test('くがつ ここのかです。'), true, 'the planner accepts this rare overlap: it only moves a word earlier');
   assert.equal(C.wordPattern({ front: 'えき', reading: '' }).test('りょこうえきです'), false, 'not matched in the middle of a word');
 });
+
+test('each day has at most one vocabulary section', () => {
+  const cards = Array.from({ length: 12 }, (_, i) => ({ id: 'c' + i, front: 'ことば' + 'あいうえおかきくけこさし'[i], reading: '', back: 'x', tags: [i < 6 ? 'Bài 1' : 'Bài 2'] }));
+  const items = [
+    { id: 'v1', kind: 'vocab', lesson: 'Bài 1', cardIds: cards.slice(0, 6).map(c => c.id) },
+    { id: 'g1', kind: 'grammar', lesson: 'Bài 1', examples: [['ことばか ことばき です。', '']] },
+    { id: 'v2', kind: 'vocab', lesson: 'Bài 2', cardIds: cards.slice(6).map(c => c.id) },
+    { id: 'g2', kind: 'grammar', lesson: 'Bài 2', examples: [['ことばさ です。', '']] },
+  ];
+  const plan = C.planDays({ type: 'language', items }, days(4), { cards });
+  plan.days.forEach(d => assert.ok(d.parts.filter(p => p.kind === 'vocab').length <= 1, JSON.stringify(d.parts)));
+  assert.equal(plan.days.flatMap(d => d.parts.filter(p => p.kind === 'vocab').flatMap(p => p.cardIds)).length, 12);
+});
+
+test('vocabulary follows book order (lesson → topic → word); only words a grammar needs earlier jump ahead', () => {
+  const topics = ['Tên', 'Tên', 'Tên', 'Sinh nhật', 'Sinh nhật', 'Sở thích', 'Sở thích', 'Sở thích', 'Sở thích', 'Sở thích'];
+  const cards = topics.map((t, i) => ({ id: 'w' + i, front: 'たんご' + 'あいうえおかきくけこ'[i], reading: '', back: 'x', tags: ['Bài 1', t] }));
+  const items = [
+    { id: 'v1', kind: 'vocab', lesson: 'Bài 1', cardIds: cards.map(c => c.id) },
+    { id: 'g1', kind: 'grammar', lesson: 'Bài 1', examples: [['たんごこ です。', '']] }, // needs w9 (last in book order) on day 0
+    { id: 'g2', kind: 'grammar', lesson: 'Bài 1', examples: [['です。', '']] },
+  ];
+  const plan = C.planDays({ type: 'language', items }, days(3), { cards });
+  const vocab = plan.days.map(d => d.parts.find(p => p.kind === 'vocab') || { cardIds: [], pulled: [] });
+  assert.ok(vocab[0].cardIds.includes('w9'), 'w9 pulled to the day its grammar needs it');
+  assert.deepEqual(vocab[0].pulled, ['w9']);
+  const inOrder = vocab.flatMap(v => v.cardIds.filter(id => !(v.pulled || []).includes(id))).map(id => Number(id.slice(1)));
+  assert.deepEqual(inOrder, inOrder.slice().sort((a, b) => a - b), 'the rest stays in book order');
+});

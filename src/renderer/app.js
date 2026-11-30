@@ -635,93 +635,110 @@
   }
 
   // ---------- settings dialog ----------
+  // One group at a time (left menu), most-used groups first. Field names are unchanged, so
+  // readForm() still reads every group (hidden panes stay inside the same <form>).
+  let settingsTab = 'day';
   function settingsFormHtml(autostart) {
     const s = settings;
+    const field = (label, input, hint) => '<label class="sfield"><span class="sfield-label">' + label + '</span>' + input +
+      (hint ? '<span class="sfield-hint">' + hint + '</span>' : '') + '</label>';
+    const time = (name, label, value, hint) => field(label, '<input type="time" name="' + name + '" value="' + value + '">', hint);
+    const num = (name, label, min, max, hint) => field(label, '<input type="number" name="' + name + '" min="' + min + '" max="' + max + '" value="' + s[name] + '">', hint);
+    const toggle = (attrs, checked, title, desc) => '<label class="toggle-card"><input type="checkbox" ' + attrs + (checked ? ' checked' : '') + '>' +
+      '<span class="track" aria-hidden="true"></span><span class="toggle-text"><strong>' + title + '</strong>' + (desc ? '<small>' + desc + '</small>' : '') + '</span></label>';
+    const pill = (name, checked, text) => '<label class="pill-toggle"><input type="checkbox" name="' + name + '"' + (checked ? ' checked' : '') + '><span>' + text + '</span></label>';
+    const pane = (key, title, lead, body) => '<section class="pane' + (settingsTab === key ? ' active' : '') + '" data-pane="' + key + '">' +
+      '<h3>' + title + '</h3>' + (lead ? '<p class="pane-lead">' + lead + '</p>' : '') + body + '</section>';
+
     const days = DAY_ORDER.map(d =>
-      '<label class="chip"><input type="checkbox" name="day" value="' + d + '"' + (s.schoolDays.includes(d) ? ' checked' : '') + '><span>' + WEEKDAY_SHORT[d] + '</span></label>'
+      '<label class="day-chip"><input type="checkbox" name="day" value="' + d + '"' + (s.schoolDays.includes(d) ? ' checked' : '') + '><span>' + WEEKDAY_SHORT[d] + '</span></label>'
     ).join('');
-    const time = (name, label, value) => '<label class="field"><span>' + label + '</span><input type="time" name="' + name + '" value="' + value + '"></label>';
-    const num = (name, label, min, max) => '<label class="field"><span>' + label + '</span><input type="number" name="' + name + '" min="' + min + '" max="' + max + '" value="' + s[name] + '"></label>';
+    const dayPane = pane('day', 'Lịch học hằng ngày', 'Giờ ở trường và khung tự học buổi tối. Mọi buổi học được xếp trong khung này.',
+      '<div class="sgrid">' +
+      field('Bắt đầu lịch từ ngày', '<input type="date" name="startDate" value="' + esc(s.startDate) + '">') +
+      field('Học xong giáo án đến hết ngày', '<input type="date" name="studyUntil" value="' + esc(s.studyUntil || '') + '">', 'Để trống = học đến ngày thi') +
+      '</div>' +
+      '<div class="sblock"><span class="sfield-label">Ngày đi học ở trường</span><div class="day-chips">' + days + '</div>' +
+      '<span class="sfield-hint">Ngày không chọn là ngày nghỉ, được xếp để phục hồi.</span></div>' +
+      '<div class="sgrid">' + time('schoolStart', 'Vào học', s.schoolStart) + time('schoolEnd', 'Tan học', s.schoolEnd) + '</div>' +
+      '<div class="sgrid">' + time('eveningStart', 'Tự học tối từ', s.eveningStart) +
+      time('eveningEnd', 'Tự học đến', s.eveningEnd, 'Áp dụng cho tối ôn thi, hoặc khi tắt kéo dài') + '</div>' +
+      '<div class="sgrid">' + num('morningPrepMin', 'Từ lúc dậy đến giờ vào học (phút)', 0, 240) + '</div>');
+
     const subjects = s.subjects.map((sub, i) =>
-      '<div class="sub-row">' +
-      '<input type="color" name="sub-color-' + i + '" value="' + esc(sub.color) + '" aria-label="Màu">' +
-      '<input type="text" name="sub-name-' + i + '" value="' + esc(sub.name) + '" aria-label="Tên môn" maxlength="40">' +
-      '<label class="mini"><input type="number" name="sub-quota-' + i + '" min="0" max="480" step="15" value="' + sub.quotaMin + '"><span>phút/ngày</span></label>' +
-      '<label class="mini"><input type="date" name="sub-exam-' + i + '" value="' + esc(sub.exam || '') + '"><span>ngày thi</span></label>' +
-      '<label class="mini toggle"><input type="checkbox" name="sub-cont-' + i + '"' + (sub.continuous ? ' checked' : '') + '><span>học liền</span></label>' +
-      '<button type="button" class="icon-btn" data-remove="' + i + '" aria-label="Xoá môn">×</button>' +
+      '<div class="item-card sub-card">' +
+      '<input type="color" class="swatch" name="sub-color-' + i + '" value="' + esc(sub.color) + '" aria-label="Màu môn">' +
+      '<input type="text" class="item-name" name="sub-name-' + i + '" value="' + esc(sub.name) + '" aria-label="Tên môn" maxlength="40">' +
+      field('Phút mỗi ngày', '<input type="number" name="sub-quota-' + i + '" min="0" max="480" step="15" value="' + sub.quotaMin + '">') +
+      field('Ngày thi', '<input type="date" name="sub-exam-' + i + '" value="' + esc(sub.exam || '') + '">') +
+      pill('sub-cont-' + i, sub.continuous, 'Học liền (khoá video)') +
+      '<button type="button" class="icon-btn item-remove" data-remove="' + i + '" aria-label="Xoá môn ' + esc(sub.name) + '">×</button>' +
       '</div>'
     ).join('');
-    const system = bridge
-      ? '<section><h3>Hệ thống</h3><label class="switch"><input type="checkbox" id="autostart"' + (autostart ? ' checked' : '') +
-        '><span>Tự mở StudyFlow khi bật máy</span></label>' +
-        '<p class="muted small">Bấm × chỉ ẩn app xuống khay hệ thống để vẫn nhắc giờ. Thoát hẳn: chuột phải icon dưới khay.</p></section>' +
-        '<section><h3>Gói ôn tập</h3>' +
-        '<p class="muted small">Thư mục chứa các gói ôn tập (.json) của bạn: ' + esc(packInfo.dir || '') + '</p>' +
-        '<p class="small">' + (packInfo.packs.length
-          ? packInfo.packs.map(p => esc(p.title) + ' · ' + p.cards.length + ' thẻ' + (p.problems.length ? ', ' + p.problems.length + ' bài tập' : '')).join('<br>')
-          : 'Chưa có gói nào.') + '</p>' +
-        '<div class="foot-group"><button type="button" class="btn ghost small" id="choose-packs">Đổi thư mục</button>' +
-        '<button type="button" class="btn ghost small" id="open-packs">Mở thư mục</button></div></section>' +
-        '<section><h3>AI (tuỳ chọn)</h3>' +
-        '<p class="muted small">Khi có API key của Anthropic, StudyFlow dùng Claude (' + esc(aiState.model || '') + ') để đọc tài liệu, chia bài và tạo thẻ ôn tập. ' +
-        'Tài liệu bạn chọn sẽ được gửi tới Anthropic để xử lý; phí tính theo lượt dùng vào tài khoản của key. Key được mã hoá trên máy này.</p>' +
-        (aiState.hasKey
-          ? '<p class="small"><strong>Đã có key.</strong></p><div class="foot-group"><button type="button" class="btn ghost small" id="ai-clear">Xoá key</button></div>'
-          : '<div class="two"><label class="field"><span>API key (sk-ant-…)</span><input type="password" id="ai-key" autocomplete="off" spellcheck="false"></label>' +
-            '<div class="field"><span>&nbsp;</span><button type="button" class="btn small" id="ai-save">Lưu key</button></div></div>' +
-            '<p class="muted small">Lấy key tại console.anthropic.com → API Keys. Không có key, mọi tính năng khác vẫn dùng bình thường.</p>') +
-        '</section>'
-      : '';
+    const subjectPane = pane('subjects', 'Môn học',
+      'Môn “học liền” được xếp nguyên một khối đúng số phút. Các môn còn lại chia thời gian theo số phút mỗi ngày; môn sắp thi (trong 14 ngày) được tự tăng giờ.',
+      toggle('name="alternateVideos"', s.alternateVideos, 'Ngày đi học chỉ học một khoá video', 'Luân phiên từng ngày (ReactJS hôm nay, Backend hôm sau). Ngày nghỉ học cả hai.') +
+      toggle('name="revisionQuota"', s.revisionMode !== 'fit', 'Mỗi môn ôn đủ số phút mỗi ngày', 'Buổi tối được kéo dài thêm nếu cần, thay vì cắt bớt giờ ôn.') +
+      '<div class="item-list">' + subjects + '</div>' +
+      '<button type="button" class="btn ghost add-btn" id="add-subject">+ Thêm môn</button>');
 
     const exams = (s.exams || []).map((ex, i) =>
-      '<div class="exam-row">' +
-      '<input type="text" name="exam-name-' + i + '" value="' + esc(ex.name) + '" aria-label="Môn thi" maxlength="30">' +
-      '<label class="mini toggle"><input type="checkbox" name="exam-pe-' + i + '"' + ((ex.parts || []).includes('PE') ? ' checked' : '') + '><span>PE</span></label>' +
-      '<label class="mini toggle"><input type="checkbox" name="exam-fe-' + i + '"' + ((ex.parts || []).includes('FE') ? ' checked' : '') + '><span>FE</span></label>' +
-      '<label class="mini"><input type="date" name="exam-date-' + i + '" value="' + esc(ex.date) + '"><span>ngày thi</span></label>' +
-      '<label class="mini"><input type="time" name="exam-start-' + i + '" value="' + esc(ex.start) + '"><span>bắt đầu</span></label>' +
-      '<label class="mini"><input type="time" name="exam-end-' + i + '" value="' + esc(ex.end) + '"><span>kết thúc</span></label>' +
-      '<button type="button" class="icon-btn" data-remove-exam="' + i + '" aria-label="Xoá kỳ thi">×</button>' +
+      '<div class="item-card exam-card">' +
+      '<input type="text" class="item-name" name="exam-name-' + i + '" value="' + esc(ex.name) + '" aria-label="Môn thi" maxlength="30">' +
+      '<div class="pill-row">' + pill('exam-pe-' + i, (ex.parts || []).includes('PE'), 'PE · thi thực hành') +
+      pill('exam-fe-' + i, (ex.parts || []).includes('FE'), 'FE · thi cuối kỳ') + '</div>' +
+      '<div class="sgrid three">' +
+      field('Ngày thi', '<input type="date" name="exam-date-' + i + '" value="' + esc(ex.date) + '">') +
+      field('Bắt đầu', '<input type="time" name="exam-start-' + i + '" value="' + esc(ex.start) + '">') +
+      field('Kết thúc', '<input type="time" name="exam-end-' + i + '" value="' + esc(ex.end) + '">') +
+      '</div>' +
+      '<button type="button" class="icon-btn item-remove" data-remove-exam="' + i + '" aria-label="Xoá kỳ thi ' + esc(ex.name) + '">×</button>' +
       '</div>'
     ).join('');
+    const examPane = pane('exams', 'Kỳ thi',
+      'App tự xếp lịch ôn thay vào giờ khoá video: PE luyện đề mỗi tối trong 7 ngày trước thi; FE học bài 2 ngày trước, ôn nhẹ ngày trước thi.',
+      '<div class="item-list">' + (exams || '<p class="pane-empty">Chưa có kỳ thi nào.</p>') + '</div>' +
+      '<button type="button" class="btn ghost add-btn" id="add-exam">+ Thêm kỳ thi</button>' +
+      '<div class="sgrid">' +
+      field('Luyện đề PE mỗi ngày (phút)', '<input type="number" name="peMin" min="30" max="240" step="15" value="' + (s.examPrep && s.examPrep.peMin || 120) + '">') +
+      field('Học bài FE, 2 ngày trước thi (phút)', '<input type="number" name="feStudyMin" min="30" max="240" step="15" value="' + (s.examPrep && s.examPrep.feStudyMin || 120) + '">') +
+      '</div>');
 
-    return system +
-      '<section><h3>Kỳ thi</h3>' +
-      '<p class="muted small">App tự xếp lịch ôn, thay vào giờ khoá video: PE luyện đề 2h mỗi tối trong 7 ngày trước thi; ' +
-      'FE học bài 2 ngày trước, ôn nhẹ 1h ngày trước thi. Những tối ôn thi kết thúc đúng giờ để ngủ đủ.</p>' +
-      exams +
-      '<button type="button" class="btn ghost small" id="add-exam">+ Thêm kỳ thi</button>' +
-      '<div class="two" style="margin-top:12px">' +
-      '<label class="field"><span>Luyện đề PE mỗi ngày (phút)</span><input type="number" name="peMin" min="30" max="240" step="15" value="' + (s.examPrep && s.examPrep.peMin || 120) + '"></label>' +
-      '<label class="field"><span>Học bài FE (2 ngày trước thi, phút)</span><input type="number" name="feStudyMin" min="30" max="240" step="15" value="' + (s.examPrep && s.examPrep.feStudyMin || 120) + '"></label>' +
-      '</div></section>' +
-      '<section><h3>Ngày đi học</h3>' +
-      '<div class="two"><label class="field"><span>Bắt đầu lịch từ ngày</span><input type="date" name="startDate" value="' + esc(s.startDate) + '"></label>' +
-      '<label class="field"><span>Học xong giáo án đến hết ngày (trống = đến ngày thi)</span><input type="date" name="studyUntil" value="' + esc(s.studyUntil || '') + '"></label></div>' +
-      '<div class="field"><span>Ngày đi học ở trường (ngày không tick là ngày nghỉ)</span><div class="chips">' + days + '</div></div>' +
-      '<div class="two">' + time('schoolStart', 'Vào học', s.schoolStart) + time('schoolEnd', 'Tan học', s.schoolEnd) + '</div>' +
-      '<div class="two">' + time('eveningStart', 'Tự học tối từ', s.eveningStart) + time('eveningEnd', 'Đến (áp dụng cho tối ôn thi, hoặc khi tắt kéo dài)', s.eveningEnd) + '</div>' +
-      num('morningPrepMin', 'Thời gian từ lúc dậy đến giờ vào học (phút)', 0, 240) +
-      '</section>' +
-      '<section><h3>Ngày nghỉ</h3>' +
-      '<p class="muted small">Ngày nghỉ được xếp để phục hồi: dậy muộn hơn, ngủ sớm để đầu tuần tỉnh táo, nhưng vẫn học đủ các môn và có buổi ôn tổng hợp tuần.</p>' +
-      '<div class="two">' + time('restWake', 'Dậy lúc', s.restDay.wake) + time('restBed', 'Đi ngủ lúc', s.restDay.bed) + '</div>' +
-      '</section>' +
-      '<section><h3>Nhịp học</h3>' +
-      '<div class="two">' + num('focusMin', 'Mỗi buổi học (phút)', 15, 120) + num('shortBreakMin', 'Nghỉ ngắn (phút)', 3, 30) + '</div>' +
-      '<div class="two">' + num('longBreakMin', 'Nghỉ dài (phút)', 10, 60) + num('longBreakEvery', 'Nghỉ dài sau mỗi (buổi)', 2, 8) + '</div>' +
-      '<div class="two">' + num('remindBeforeMin', 'Nhắc trước (phút)', 1, 30) + num('videoBreakMin', 'Nghỉ sau buổi học liền (phút)', 5, 45) + '</div>' +
-      '</section>' +
-      '<section><h3>Môn học</h3>' +
-      '<label class="switch"><input type="checkbox" name="alternateVideos"' + (s.alternateVideos ? ' checked' : '') +
-      '><span>Ngày đi học chỉ học một khoá video, luân phiên từng ngày</span></label>' +
-      '<label class="switch"><input type="checkbox" name="revisionQuota"' + (s.revisionMode !== 'fit' ? ' checked' : '') +
-      '><span>Ngày thường mỗi môn ôn đủ số phút/ngày (buổi tối kéo dài thêm nếu cần)</span></label>' +
-      '<p class="muted small">Môn “học liền” (khoá video) được xếp nguyên một khối đúng số phút/ngày. ' +
-      'Các môn còn lại chia phần thời gian dư theo tỉ lệ phút/ngày. Môn có ngày thi trong 14 ngày tới được tự động tăng giờ.</p>' +
-      subjects +
-      '<button type="button" class="btn ghost small" id="add-subject">+ Thêm môn</button></section>';
+    const rhythmPane = pane('rhythm', 'Nhịp học và nhắc giờ', 'Độ dài một buổi tập trung và các khoảng nghỉ giữa các buổi.',
+      '<div class="sgrid">' + num('focusMin', 'Mỗi buổi học (phút)', 15, 120) + num('shortBreakMin', 'Nghỉ ngắn (phút)', 3, 30) + '</div>' +
+      '<div class="sgrid">' + num('longBreakMin', 'Nghỉ dài (phút)', 10, 60) + num('longBreakEvery', 'Nghỉ dài sau mỗi (buổi)', 2, 8) + '</div>' +
+      '<div class="sgrid">' + num('remindBeforeMin', 'Nhắc trước (phút)', 1, 30) + num('videoBreakMin', 'Nghỉ sau buổi học liền (phút)', 5, 45) + '</div>');
+
+    const restPane = pane('rest', 'Ngày nghỉ',
+      'Ngày nghỉ dùng để phục hồi: dậy muộn hơn, ngủ sớm để đầu tuần tỉnh táo, vẫn học đủ các môn và có buổi ôn tổng hợp tuần.',
+      '<div class="sgrid">' + time('restWake', 'Dậy lúc', s.restDay.wake) + time('restBed', 'Đi ngủ lúc', s.restDay.bed) + '</div>');
+
+    const packsPane = bridge ? pane('packs', 'Gói ôn tập và AI', '',
+      '<div class="sblock"><span class="sfield-label">Thư mục gói ôn tập</span><code class="path">' + esc(packInfo.dir || '') + '</code>' +
+      '<ul class="pack-list">' + (packInfo.packs.length
+        ? packInfo.packs.map(p => '<li><strong>' + esc(p.title) + '</strong><span>' + p.cards.length + ' thẻ' + (p.problems.length ? ' · ' + p.problems.length + ' bài tập' : '') + '</span></li>').join('')
+        : '<li>Chưa có gói nào.</li>') + '</ul>' +
+      '<div class="foot-group"><button type="button" class="btn ghost" id="choose-packs">Đổi thư mục</button><button type="button" class="btn ghost" id="open-packs">Mở thư mục</button></div></div>' +
+      '<div class="sblock"><span class="sfield-label">AI (tuỳ chọn)</span>' +
+      '<p class="pane-lead">Khi có API key của Anthropic, StudyFlow dùng Claude (' + esc(aiState.model || '') + ') để đọc tài liệu và tạo thẻ ôn. ' +
+      'Tài liệu bạn chọn được gửi tới Anthropic; phí tính vào tài khoản của key. Key được mã hoá trên máy này.</p>' +
+      (aiState.hasKey
+        ? '<p><strong>Đã có key.</strong></p><div class="foot-group"><button type="button" class="btn ghost" id="ai-clear">Xoá key</button></div>'
+        : '<div class="key-row"><input type="password" id="ai-key" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-label="API key">' +
+          '<button type="button" class="btn" id="ai-save">Lưu key</button></div>' +
+          '<span class="sfield-hint">Lấy key tại console.anthropic.com → API Keys. Không có key, mọi tính năng khác vẫn dùng bình thường.</span>') +
+      '</div>') : '';
+
+    const systemPane = bridge ? pane('system', 'Hệ thống', '',
+      toggle('id="autostart"', autostart, 'Tự mở StudyFlow khi bật máy', 'Bấm × chỉ ẩn app xuống khay để vẫn nhắc giờ. Thoát hẳn: chuột phải icon dưới khay.')) : '';
+
+    const tabs = [['day', '◷', 'Lịch học'], ['subjects', '▤', 'Môn học'], ['exams', '✎', 'Kỳ thi'], ['rhythm', '♪', 'Nhịp học'], ['rest', '☾', 'Ngày nghỉ']]
+      .concat(bridge ? [['packs', '▣', 'Gói ôn & AI'], ['system', '⚙', 'Hệ thống']] : []);
+    if (!tabs.some(t => t[0] === settingsTab)) settingsTab = 'day';
+    return '<div class="set-layout"><nav class="set-nav" aria-label="Nhóm cài đặt">' +
+      tabs.map(([k, icon, label]) => '<button type="button" class="set-tab' + (k === settingsTab ? ' active' : '') + '" data-set-tab="' + k + '"' +
+        (k === settingsTab ? ' aria-current="true"' : '') + '><span class="set-ico" aria-hidden="true">' + icon + '</span>' + label + '</button>').join('') +
+      '</nav><div class="set-panes">' + dayPane + subjectPane + examPane + rhythmPane + restPane + packsPane + systemPane + '</div></div>';
   }
 
   function readForm(form) {
@@ -949,6 +966,17 @@
       const lessonBtn = e.target.closest('[data-lesson]');
       if (lessonBtn && bridge) { e.stopPropagation(); bridge.openLesson(lessonBtn.dataset.lesson, lessonBtn.dataset.date); return; }
       if (btn && bridge) bridge.openPractice(btn.dataset.practice, btn.dataset.tag);
+    });
+    $('settings-form').addEventListener('click', e => {
+      const tab = e.target.closest('[data-set-tab]');
+      if (!tab) return;
+      settingsTab = tab.dataset.setTab;
+      document.querySelectorAll('#settings-form .set-tab').forEach(b => {
+        const on = b === tab;
+        b.classList.toggle('active', on);
+        if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+      });
+      document.querySelectorAll('#settings-form .pane').forEach(x => x.classList.toggle('active', x.dataset.pane === settingsTab));
     });
     $('settings-form').addEventListener('click', async e => {
       if (!bridge) return;

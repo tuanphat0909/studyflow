@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('studyflow', {
     onChange: callback => ipcRenderer.on('store:changed', (_e, key, value) => callback(key, value)),
   },
   notify: (title, body) => ipcRenderer.send('notify', { title, body }),
+  diag: info => ipcRenderer.send('diag', info),
   getAutostart: () => ipcRenderer.invoke('autostart:get'),
   setAutostart: enabled => ipcRenderer.invoke('autostart:set', enabled),
   appInfo: () => ipcRenderer.invoke('app:info'),
