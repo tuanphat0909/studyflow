@@ -187,11 +187,34 @@
     $('lesson-main').innerHTML = head;
     handlers.vmode = m => renderVocab(part, key, m);
     handlers.furi = () => { const p = prefs(); p.furi = p.furi === false; store.save('sf.prefs', p); renderVocab(part, key, mode); };
-    const finish = (right, total) => {
-      if (!progress().done[key]) markDone(key);
-      $('vbody').innerHTML = '<div class="summary"><div class="big">' + right + '/' + total + '</div><p>Xong lượt này. Thử thêm một chế độ khác để nhớ chắc hơn, rồi quay về danh sách phần học.</p></div>';
-    };
     const body = $('vbody');
+
+    /*
+     * Learn until known: words answered right are "known" for this section (saved, shared by all
+     * modes) and skipped; the ones missed are shuffled into the next round, again and again, until
+     * every word is known. "Học tất cả" starts over with the whole list at any moment.
+     */
+    const knownSet = () => new Set(((progress().known || {})[key]) || []);
+    const saveKnown = set => { const pr = progress(); pr.known = pr.known || {}; pr.known[key] = Array.from(set); saveProgress(pr); };
+    handlers.vocabAll = () => { saveKnown(new Set()); renderVocab(part, key, mode); };
+    const unit = isKanji ? ' chữ' : ' từ';
+    const roundBar = (round, unknownLeft) => {
+      const knownCount = list.filter(c => knownSet().has(c.id)).length;
+      return '<div class="round-bar"><span>Vòng <strong>' + round + '</strong> · còn <strong>' + unknownLeft + '</strong> chưa thuộc / ' + list.length + unit +
+        ' · đã thuộc ' + knownCount + '</span><button type="button" class="btn ghost small" data-act="vocab-all">↺ Học tất cả</button></div>';
+    };
+    const allKnown = () => {
+      if (!progress().done[key]) markDone(key);
+      body.innerHTML = '<div class="summary">' + window.UI.emo('trophy', 'xl') + '<div class="big">' + list.length + '/' + list.length + '</div>' +
+        '<p>Bạn đã thuộc hết' + unit + ' của phần này. Muốn ôn lại từ đầu thì bấm "Học tất cả", hoặc thử một chế độ khác.</p>' +
+        '<div class="actions"><button type="button" class="btn" data-act="vocab-all">↺ Học tất cả</button></div></div>';
+      window.UI.celebrate();
+    };
+    const roundEnd = (round, right, total, missed) => {
+      body.innerHTML = roundBar(round, missed.length) + '<div class="summary"><div class="big">' + right + '/' + total + '</div>' +
+        '<p>Còn <strong>' + missed.length + '</strong>' + unit + ' chưa thuộc: ' + missed.map(c => esc(Dr.plainWord(c.front))).join('、') + '.<br>Trộn lại và học tiếp cho đến khi thuộc hết.</p>' +
+        '<div class="actions"><button type="button" class="btn" data-act="vocab-next">Học tiếp vòng ' + (round + 1) + ' (Enter)</button></div></div>';
+    };
 
     if (mode === 'table') {
       // Look-up table for when a word slips: today's words, the whole lesson, or the whole course.
@@ -218,11 +241,15 @@
       let i = 0;
       let flipped = false;
       let right = 0;
-      const queue = list.slice();
+      let round = 1;
+      let missed = [];
+      const kn = knownSet();
+      let queue = Dr.shuffle(list.filter(c => !kn.has(c.id)));
+      if (!queue.length) return allKnown();
       const draw = () => {
         const c = queue[i];
         const k = Dr.kanjiParts(c);
-        body.innerHTML = '<div class="progress"><span style="width:' + (i / queue.length * 100) + '%"></span></div>' +
+        body.innerHTML = roundBar(round, queue.length - i + missed.length) + '<div class="progress"><span style="width:' + (i / queue.length * 100) + '%"></span></div>' +
           '<div class="flash"><div class="front' + (c.front.length > 12 ? ' long' : '') + '">' + (flipped ? rubyHtml(c) : esc(Dr.plainWord(c.front))) + '</div>' +
           (flipped ? '<div class="back">' + esc(isKanji ? k.meaning : c.back) + '</div>' + (isKanji && k.hanviet ? '<div class="reading">' + esc(k.hanviet) + '</div>' : '') : '') +
           '<button type="button" class="speak" data-speak="' + esc(c.reading || c.front) + '">🔊 Nghe</button></div>' +
@@ -234,12 +261,13 @@
         if (v === 'flip') { flipped = true; speak(queue[i].reading || queue[i].front); return draw(); }
         const ok = v === '1';
         recordAnswer(queue[i], ok);
-        if (ok) right++; else queue.push(queue[i]);
+        if (ok) { right++; kn.add(queue[i].id); saveKnown(kn); } else missed.push(queue[i]);
         i++;
         flipped = false;
-        if (i >= queue.length) return finish(right, list.length);
+        if (i >= queue.length) return missed.length ? roundEnd(round, right, queue.length, missed) : allKnown();
         draw();
       };
+      handlers.vocabNext = () => { round++; queue = Dr.shuffle(missed); missed = []; i = 0; right = 0; flipped = false; draw(); };
       return draw();
     }
 
@@ -258,15 +286,28 @@
     }
 
     if (mode === 'match') {
-      const rounds = [];
-      for (let i = 0; i < list.length; i += 5) rounds.push(list.slice(i, i + 5));
+      const kn = knownSet();
+      let todo = Dr.shuffle(list.filter(c => !kn.has(c.id)));
+      if (!todo.length) return allKnown();
+      let round = 1;
+      let rounds = [];
+      let missedIds = new Set();
+      // Matching needs at least 3 pairs: borrow already-known words as fillers (not counted).
+      const buildRounds = () => {
+        rounds = [];
+        for (let i = 0; i < todo.length; i += 5) rounds.push(todo.slice(i, i + 5));
+        const last = rounds[rounds.length - 1];
+        const fillers = Dr.shuffle(list.filter(c => !todo.includes(c)));
+        while (last.length < 3 && fillers.length) last.push(fillers.pop());
+      };
+      buildRounds();
       let r = 0;
       let wrongTries = 0;
       const drawRound = () => {
         const set = Dr.matchSet(rounds[r], 5);
         let picked = null;
         let left = set.left.length;
-        body.innerHTML = '<p class="muted small">Lượt ' + (r + 1) + '/' + rounds.length + ': bấm một từ rồi bấm nghĩa của nó.</p><div class="match">' +
+        body.innerHTML = roundBar(round, todo.length) + '<p class="muted small">Lượt ' + (r + 1) + '/' + rounds.length + ': bấm một từ rồi bấm nghĩa của nó.</p><div class="match">' +
           '<div>' + set.left.map(x => '<button type="button" class="mcell" data-mleft="' + esc(x.id) + '">' + esc(x.text) + '</button>').join('') + '</div>' +
           '<div>' + set.right.map(x => '<button type="button" class="mcell" data-mright="' + esc(x.id) + '">' + esc(x.text) + '</button>').join('') + '</div></div>';
         handlers.mleft = (id, el) => { document.querySelectorAll('[data-mleft]').forEach(b => b.classList.remove('on')); el.classList.add('on'); picked = id; speak(cardById(id).reading || cardById(id).front); };
@@ -277,11 +318,21 @@
             l.disabled = true; el.disabled = true; l.classList.add('right'); el.classList.add('right'); l.classList.remove('on');
             recordAnswer(cardById(id), true);
             picked = null;
-            if (--left === 0) { r++; if (r < rounds.length) setTimeout(drawRound, 400); else finish(list.length, list.length + wrongTries); }
+            if (--left === 0) {
+              r++;
+              if (r < rounds.length) { setTimeout(drawRound, 400); return; }
+              // Round over: words matched without a mistake are known, the others go round again.
+              todo.forEach(c => { if (!missedIds.has(c.id)) kn.add(c.id); });
+              saveKnown(kn);
+              const missed = todo.filter(c => missedIds.has(c.id));
+              setTimeout(() => (missed.length ? roundEnd(round, todo.length - missed.length, todo.length, missed) : allKnown()), 400);
+              handlers.vocabNext = () => { round++; todo = Dr.shuffle(missed); missedIds = new Set(); wrongTries = 0; r = 0; buildRounds(); drawRound(); };
+            }
           } else {
             wrongTries++;
             el.classList.add('wrong');
             setTimeout(() => el.classList.remove('wrong'), 500);
+            missedIds.add(picked);
             recordAnswer(cardById(picked), false);
           }
         };
@@ -290,7 +341,11 @@
     }
 
     // Question modes: choose / type / listen / meaning (kanji).
-    const queue = Dr.shuffle(list);
+    const kn = knownSet();
+    let queue = Dr.shuffle(list.filter(c => !kn.has(c.id)));
+    if (!queue.length) return allKnown();
+    let round = 1;
+    let missed = [];
     let i = 0;
     let right = 0;
     let answered = false;
@@ -324,7 +379,7 @@
       }
       const reveal = answered ? '<p class="' + (c._ok ? 'ok' : 'no') + '">' + (c._ok ? '✓ Đúng' : '✗ Đáp án') + ': ' + rubyHtml(c) + ' (' + esc(c.reading || '') + ') · ' + esc(isKanji ? k.meaning + (k.hanviet ? ' · ' + k.hanviet : '') : c.back) + '</p>' +
         '<div class="actions"><button type="button" class="btn" data-qnext="1">Câu tiếp (Enter)</button></div>' : '';
-      body.innerHTML = '<div class="progress"><span style="width:' + (i / queue.length * 100) + '%"></span></div>' +
+      body.innerHTML = roundBar(round, queue.length - i + missed.length - (answered && c._ok ? 1 : 0)) + '<div class="progress"><span style="width:' + (i / queue.length * 100) + '%"></span></div>' +
         '<p class="muted small">Câu ' + (i + 1) + '/' + queue.length + ' · đúng ' + right + '</p>' +
         '<div class="flash"><div class="front long">' + prompt + '</div></div>' + control + reveal;
       if (mode === 'listen' && !answered) speak(c.reading || c.front);
@@ -335,7 +390,7 @@
       const c = queue[i];
       c._ok = ok;
       answered = true;
-      if (ok) right++;
+      if (ok) { right++; kn.add(c.id); saveKnown(kn); } else missed.push(c);
       recordAnswer(c, ok);
       speak(c.reading || c.front);
       draw();
@@ -354,7 +409,19 @@
       queue.forEach(c => { if (c === queue[i]) { delete c._ok; } });
       i++;
       answered = false;
-      if (i >= queue.length) { queue.forEach(c => { delete c._q; delete c._picked; }); return finish(right, queue.length); }
+      if (i >= queue.length) {
+        queue.forEach(c => { delete c._q; delete c._picked; });
+        return missed.length ? roundEnd(round, right, queue.length, missed) : allKnown();
+      }
+      draw();
+    };
+    handlers.vocabNext = () => {
+      round++;
+      queue = Dr.shuffle(missed);
+      missed = [];
+      i = 0; right = 0; answered = false;
+      queue.forEach(c => { delete c._q; delete c._qmode; delete c._picked; delete c._ok; });
+      if (mode === 'meaning' && isKanji) queue.forEach(c => { c._qmode = mode; c._q = Dr.choice(Object.assign({}, c, { back: Dr.kanjiParts(c).meaning }), pool.map(x => Object.assign({}, x, { back: Dr.kanjiParts(x).meaning })), 'meaning'); });
       draw();
     };
     draw();
@@ -939,6 +1006,8 @@
     if (act === 'finish-test' && handlers.finishTest) return handlers.finishTest();
     if (act === 'more-problems' && handlers.moreProblems) return handlers.moreProblems();
     if (act === 'skip-tries' && handlers.skipTries) return handlers.skipTries();
+    if (act === 'vocab-all' && handlers.vocabAll) return handlers.vocabAll();
+    if (act === 'vocab-next' && handlers.vocabNext) return handlers.vocabNext();
   });
   document.addEventListener('change', e => {
     if (e.target.dataset.checklist !== undefined && handlers.checklist) handlers.checklist(Number(e.target.dataset.checklist), e.target.checked);
@@ -970,6 +1039,7 @@
       if (after) { after.focus(); return; }
     }
     if (input) return handlers.check(Number(input.dataset.ex));
+    if (!inField && document.querySelector('[data-act="vocab-next"]') && handlers.vocabNext) return handlers.vocabNext();
     if (!inField && document.getElementById('exercises') && handlers.focusNext) handlers.focusNext();
   });
 
