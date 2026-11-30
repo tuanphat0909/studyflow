@@ -134,7 +134,7 @@
       else if (p.kind === 'eve') out.push({ key, part: p, icon: 'moon', name: 'Trước ngày thi', detail: 'chỉ đọc lỗi hay sai', minutes: 30 });
       else if (p.kind === 'pe') out.push({ key, part: p, icon: 'laptop', name: 'Giáo án đề PE', detail: titleOf(p.ref), minutes: 60 });
     });
-    if (day.phase === 'learn') out.push({ key: 'test', part: { kind: 'test' }, icon: 'memo', name: 'Kiểm tra cuối buổi', detail: 'bấm giờ', minutes: 15, fixed: true });
+    if (day.phase === 'learn') out.push({ key: 'test', part: { kind: 'test' }, icon: 'memo', name: 'Kiểm tra cuối buổi', detail: 'bấm giờ', minutes: 20, fixed: true });
     // The minutes above are relative weights; fit them to the real length of today's session.
     const total = sessionMinutes[date] || out.reduce((a, s) => a + s.minutes, 0);
     return window.Curriculum.budget(out.map(s => Object.assign({}, s, { weight: s.minutes })), total);
@@ -810,9 +810,9 @@
 
   function renderTest(day, key, minutes) {
     const list = testQuestions(day);
-    let left = (minutes || 15) * 60;
+    let left = (minutes || 20) * 60;
     $('lesson-main').innerHTML = back() + '<section class="card">' +
-      '<div class="card-head"><h2>Kiểm tra cuối buổi</h2><span class="countdown" id="test-timer">' + (minutes || 15) + ':00</span></div>' +
+      '<div class="card-head"><h2>Kiểm tra cuối buổi</h2><span class="countdown" id="test-timer">' + (minutes || 20) + ':00</span></div>' +
       '<p class="muted small">Mọi từ, Kanji và mẫu ngữ pháp hôm nay (mỗi thứ ít nhất 1 câu) + vài câu ôn bài cũ. Câu sai sẽ vào Sổ lỗi sai để ôn lại.</p>' +
       '<div class="card-head"><h3>' + list.length + ' câu</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>' +
       '<div class="actions"><button type="button" class="btn" data-act="finish-test">Nộp bài</button></div></section>';
