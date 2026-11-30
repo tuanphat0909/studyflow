@@ -78,3 +78,17 @@ test('dayLabel summarises the day in one line for the calendar', () => {
   const titles = { g1: 'N1はN2です' };
   assert.match(C.dayLabel(r.days[0], id => titles[id] || id), /^\d+ từ mới · N1はN2です$/);
 });
+
+test('no day carries much more than the average load (lesson days follow lesson size)', () => {
+  const items = [];
+  const plan = [[4, 40, 8], [5, 40, 8], [6, 99, 5], [7, 40, 8]]; // lesson, words, grammar points
+  plan.forEach(([n, words, grammar]) => {
+    items.push({ id: 'v' + n, kind: 'vocab', lesson: 'L' + n, cardIds: Array.from({ length: words }, (_, i) => n + '-' + i) });
+    for (let g = 0; g < grammar; g++) items.push({ id: 'g' + n + '-' + g, kind: 'grammar', lesson: 'L' + n });
+  });
+  const r = C.planDays({ type: 'language', items }, days(15), {});
+  const load = d => d.parts.reduce((a, p) => a + (p.cardIds ? p.cardIds.length : 8), 0);
+  const loads = r.days.map(load);
+  const avg = loads.reduce((a, b) => a + b, 0) / loads.length;
+  assert.ok(Math.max(...loads) <= avg * 1.5, 'loads: ' + loads.join(','));
+});

@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('studyflow', {
   openPacksDir: () => ipcRenderer.invoke('packs:open-dir'),
   openPractice: (subjectId, tag) => ipcRenderer.send('practice:open', { subjectId, tag }),
   openExternal: subjectId => ipcRenderer.invoke('external:open', subjectId),
+  openLesson: (subjectId, date) => ipcRenderer.send('lesson:open', { subjectId, date }),
+  openPath: target => ipcRenderer.invoke('path:open', target),
   pickMaterials: () => ipcRenderer.invoke('materials:pick'),
   outlineMaterials: paths => ipcRenderer.invoke('materials:outline', paths),
   aiStatus: () => ipcRenderer.invoke('ai:status'),

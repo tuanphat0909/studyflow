@@ -28,38 +28,47 @@
     return out;
   }
 
+  const GRAMMAR_WEIGHT = 8; // one grammar point ~ the effort of 8 new words
+
+  // Split `count` days over lessons in proportion to their load (largest remainder), >= 1 each.
+  function daysPerLesson(loads, count) {
+    const total = loads.reduce((a, b) => a + b, 0) || 1;
+    const exact = loads.map(l => l / total * count);
+    const out = exact.map(x => Math.max(1, Math.floor(x)));
+    let left = count - out.reduce((a, b) => a + b, 0);
+    const order = exact.map((x, i) => [x - Math.floor(x), i]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+    for (let k = 0; left > 0; k = (k + 1) % order.length, left--) out[order[k]]++;
+    for (let i = out.length - 1; left < 0 && i >= 0; i--) while (out[i] > 1 && left < 0) { out[i]--; left++; }
+    return out;
+  }
+
   function planLanguage(items, count, warnings) {
     const days = Array.from({ length: count }, () => ({ parts: [] }));
-    const grammar = items.filter(i => i.kind === 'grammar');
     const lessons = [];
     items.forEach(i => { if (!lessons.includes(i.lesson)) lessons.push(i.lesson); });
+    const ofLesson = (lesson, kind) => items.filter(i => i.lesson === lesson && i.kind === kind);
+    const words = (lesson, kind) => ofLesson(lesson, kind).flatMap(i => i.cardIds || []);
 
-    // 1. Grammar points: evenly over the days, in order.
-    const grammarDay = {};
-    grammar.forEach((g, k) => { grammarDay[g.id] = Math.min(count - 1, Math.floor(k * count / grammar.length)); });
-    if (grammar.length > count) warnings.push('Ít ngày hơn số cấu trúc ngữ pháp: có ngày học 2 cấu trúc.');
-
-    // 2. Each lesson owns the days from its first grammar day until the next lesson starts.
-    const starts = lessons.map(l => {
-      const own = grammar.filter(g => g.lesson === l).map(g => grammarDay[g.id]);
-      return own.length ? Math.min(...own) : null;
-    });
-    for (let i = 0; i < starts.length; i++) {
-      if (starts[i] === null) starts[i] = i === 0 ? 0 : starts[i - 1];
-    }
+    // 1. Each lesson gets days in proportion to its size (words + kanji + grammar), in book order,
+    //    so a word-heavy lesson is not squeezed into the days its few grammar points would give it.
+    const loads = lessons.map(l => words(l, 'vocab').length + words(l, 'kanji').length + ofLesson(l, 'grammar').length * GRAMMAR_WEIGHT);
+    if (lessons.length > count) warnings.push('Ít ngày hơn số bài: có ngày học hai bài.');
+    const share = lessons.length > count ? lessons.map(() => 1) : daysPerLesson(loads, count);
+    let from = 0;
     lessons.forEach((lesson, li) => {
-      const from = starts[li];
-      const next = starts.slice(li + 1).find(s => s > from);
-      const to = next !== undefined ? next - 1 : count - 1;
+      const span = Math.max(1, share[li]);
+      const start = Math.min(from, count - 1);
+      const end = Math.min(count - 1, start + span - 1);
+      // 2. Inside the lesson: words, kanji and grammar points spread evenly over its days.
       for (const kind of ['vocab', 'kanji']) {
-        const ids = items.filter(i => i.lesson === lesson && i.kind === kind).flatMap(i => i.cardIds || []);
-        if (!ids.length) continue;
-        spread(ids, from, Math.max(from, to)).forEach((chunk, k) => {
-          if (chunk.length) days[from + k].parts.push({ kind, lesson, cardIds: chunk });
-        });
+        const ids = words(lesson, kind);
+        if (ids.length) spread(ids, start, end).forEach((chunk, k) => { if (chunk.length) days[start + k].parts.push({ kind, lesson, cardIds: chunk }); });
       }
+      const grammar = ofLesson(lesson, 'grammar');
+      if (grammar.length > end - start + 1) warnings.push('Ít ngày hơn số cấu trúc ngữ pháp: có ngày học 2 cấu trúc.');
+      spread(grammar, start, end).forEach((list, k) => list.forEach(g => days[start + k].parts.push({ kind: 'grammar', lesson, ref: g.id })));
+      from = end + 1;
     });
-    grammar.forEach(g => days[grammarDay[g.id]].parts.push({ kind: 'grammar', lesson: g.lesson, ref: g.id }));
     // Words first, then kanji, then grammar: vocabulary is what the grammar examples are made of.
     const order = { vocab: 0, kanji: 1, grammar: 2 };
     days.forEach(d => d.parts.sort((a, b) => order[a.kind] - order[b.kind]));

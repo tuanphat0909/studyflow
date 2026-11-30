@@ -62,9 +62,14 @@
 
   function goalFor(b) {
     if (b.type !== 'study' || !b.subjectId) return '';
-    const day = goals[String(b.id).slice(0, 10)];
+    const date = String(b.id).slice(0, 10);
+    // A subject with a curriculum shows the lesson of that day (same plan as the lesson window).
+    const lesson = lessonPlans[b.subjectId] && lessonPlans[b.subjectId].plan[date];
+    if (lesson) return window.LessonPlan.label(lesson, lessonPlans[b.subjectId].titleOf);
+    const day = goals[date];
     return (day && day[b.subjectId]) || '';
   }
+  let lessonPlans = {}; // subjectId -> { plan, titleOf }
   let selected = clampToStart(S.midnight(new Date()));
 
   function clampToStart(date) {
@@ -373,9 +378,12 @@
         ? '<label class="check" title="Đánh dấu đã học xong"><input type="checkbox" data-id="' + esc(b.id) + '"' + (done[b.id] ? ' checked' : '') + '><span></span></label>'
         : '';
       // A session whose subject has a study pack gets a one-click way into practice on that lesson.
-      const practice = b.type === 'study' && !b.prep && packSubjects.has(b.subjectId)
-        ? '<button type="button" class="practice-btn" data-practice="' + esc(b.subjectId) + '" data-tag="' + esc(window.Planner.tagFromText(goalFor(b))) + '">Ôn tập</button>'
-        : '';
+      const hasLesson = b.type === 'study' && lessonPlans[b.subjectId] && lessonPlans[b.subjectId].plan[day.key];
+      const practice = hasLesson
+        ? '<button type="button" class="practice-btn" data-lesson="' + esc(b.subjectId) + '" data-date="' + esc(day.key) + '">Vào học</button>'
+        : b.type === 'study' && !b.prep && packSubjects.has(b.subjectId)
+          ? '<button type="button" class="practice-btn" data-practice="' + esc(b.subjectId) + '" data-tag="' + esc(window.Planner.tagFromText(goalFor(b))) + '">Ôn tập</button>'
+          : '';
       return '<li class="' + cls.join(' ') + '" style="--c:' + blockColor(b) + '">' +
         '<time>' + S.fmt(b.start) + '<span>' + S.fmt(b.end) + '</span></time>' +
         '<i class="bar"></i>' +
@@ -916,6 +924,8 @@
 
     $('timeline').addEventListener('click', e => {
       const btn = e.target.closest('[data-practice]');
+      const lessonBtn = e.target.closest('[data-lesson]');
+      if (lessonBtn && bridge) { e.stopPropagation(); bridge.openLesson(lessonBtn.dataset.lesson, lessonBtn.dataset.date); return; }
       if (btn && bridge) bridge.openPractice(btn.dataset.practice, btn.dataset.tag);
     });
     $('settings-form').addEventListener('click', async e => {
@@ -989,11 +999,30 @@
     toast: (title, body) => showToast(title, body),
   };
 
+  // Same computation as the lesson window: curriculum + this subject's session dates up to its exam.
+  function buildLessonPlans() {
+    lessonPlans = {};
+    (packInfo.curricula || []).forEach(c => {
+      const cards = packInfo.packs.filter(p => p.subjectId === c.subjectId).flatMap(p => p.cards);
+      const titleOf = id => { const it = c.items.find(i => i.id === id); return it ? it.title || id : id; };
+      let dates = [];
+      if (c.type !== 'pe') {
+        const sub = settings.subjects.find(s => s.id === c.subjectId);
+        const start = S.parseDate(settings.startDate) || S.midnight(new Date());
+        const end = (sub && sub.exam) || c.examDate || S.dateKey(S.addDays(start, 28));
+        dates = window.StudyFlowApp.sessionDates(c.subjectId, S.dateKey(start), end);
+      }
+      const plan = window.LessonPlan.build({ curriculum: c, cards, dates, lightDays: (settings.exams || []).map(e => e.date) });
+      lessonPlans[c.subjectId] = { plan, titleOf };
+    });
+  }
+
   async function refreshPacks() {
     if (!bridge) return;
     try {
       packInfo = await bridge.listPacks();
       packSubjects = new Set(packInfo.packs.map(p => p.subjectId));
+      buildLessonPlans();
       renderTimeline();
       renderReview();
     } catch (e) { /* packs are optional */ }

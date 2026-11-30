@@ -6,7 +6,7 @@
 const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, shell, dialog, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { listPacks } = require('./packs');
+const { listPacks, listCurricula, curriculumPaths } = require('./packs');
 const { readMaterial } = require('./materials');
 const AI = require('./ai');
 const Outline = require('../core/outline');
@@ -214,6 +214,27 @@ function openPractice(subjectId, tag) {
   practiceWindows.set(key, w);
 }
 
+// The lesson window: today's lesson for one subject, opened from a calendar session.
+const lessonWindows = new Map();
+function openLesson(subjectId, date) {
+  const key = subjectId;
+  const query = { subject: subjectId, date };
+  const existing = lessonWindows.get(key);
+  if (existing && !existing.isDestroyed()) {
+    existing.loadFile(path.join(__dirname, '..', 'renderer', 'lesson.html'), { query });
+    if (!START_HIDDEN) { existing.show(); existing.focus(); }
+    return;
+  }
+  const w = new BrowserWindow({
+    show: !START_HIDDEN, width: 1040, height: 880, minWidth: 420, minHeight: 520, title: 'StudyFlow · Buổi học',
+    icon: path.join(ASSETS, 'icon.png'), backgroundColor: '#141513',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  w.loadFile(path.join(__dirname, '..', 'renderer', 'lesson.html'), { query });
+  w.on('closed', () => lessonWindows.delete(key));
+  lessonWindows.set(key, w);
+}
+
 // An external study app (e.g. Hanaso) runs in its own window with no access to StudyFlow's bridge.
 function openExternal(subjectId) {
   const pack = listPacks(packsDir()).find(p => p.subjectId === subjectId && p.external);
@@ -249,7 +270,14 @@ function registerIpc() {
     try { store.setMany(clean); Object.assign(storeState.data, clean); return { ok: true }; } catch (err) { return { ok: false, error: err.message }; }
   });
 
-  ipcMain.handle('packs:list', () => ({ dir: packsDir(), packs: listPacks(packsDir()) }));
+  ipcMain.handle('packs:list', () => ({ dir: packsDir(), packs: listPacks(packsDir()), curricula: listCurricula(packsDir()) }));
+  // Open an exam folder or notes file, but only one that a curriculum names and that exists.
+  ipcMain.handle('path:open', (_e, target) => {
+    const resolved = path.resolve(String(target || ''));
+    if (!curriculumPaths(listCurricula(packsDir())).has(resolved) || !fs.existsSync(resolved)) return 'not allowed';
+    return shell.openPath(resolved);
+  });
+  ipcMain.on('lesson:open', (_e, p) => { if (p && typeof p.subjectId === 'string') openLesson(p.subjectId, String(p.date || '')); });
   ipcMain.handle('packs:choose-dir', async () => {
     const result = await dialog.showOpenDialog(win, { title: 'Chọn thư mục gói ôn tập', properties: ['openDirectory'] });
     if (result.canceled || !result.filePaths[0]) return { dir: packsDir() };

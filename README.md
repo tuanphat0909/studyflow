@@ -20,6 +20,7 @@ when every session starts, even while the window is closed to the tray.
 
 ## Features
 
+- **Daily lessons like a teacher's plan**: language subjects get N words + one grammar point (form, examples, varied exercises) per day; problem subjects get one problem type per day (theory, tips, worked examples step by step, exercises with step-by-step diagnosis of the first wrong step); every session ends with a 15-minute test.
 - **Plan from materials**, offline or with AI, applied to the calendar in one click.
 - **Missed-session re-planning**: sessions that passed without being ticked are listed once; one click marks them done or moves their work to the next sessions (reviews merge first, mock exams and exam days never move).
 - **Review dashboard and streak**: per subject, cards due today and cards mastered, updated live while you practise; a day counts towards the streak with one ticked session or 10 reviews.
