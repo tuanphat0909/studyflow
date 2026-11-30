@@ -284,12 +284,21 @@
           (answered ? '' : '<button type="button" class="btn small" data-typecheck="1">Kiểm tra</button>');
       } else {
         const kind = mode === 'listen' ? 'word' : mode === 'choose' ? (isKanji ? 'reading' : 'meaning') : 'meaning';
-        const q = c._q || (c._q = Dr.choice(c, pool, kind));
+        // The question is cached per card AND per mode: cards are shared between modes, so a
+        // question built for "listen" (word options) must never show up in "choose" (meanings).
+        const q = c._q && c._qmode === mode ? c._q : (c._qmode = mode, c._q = Dr.choice(c, pool, kind));
         prompt = mode === 'listen' ? '<button type="button" class="speak big-speak" data-speak="' + esc(c.reading || c.front) + '">🔊 Nghe lại</button><div class="muted small">Chọn từ bạn vừa nghe</div>'
-          : esc(Dr.plainWord(c.front)) + (isKanji && mode === 'meaning' ? '<div class="muted small">Chọn nghĩa</div>' : '');
-        const label = o => (mode === 'meaning' && isKanji ? o : o);
+          // Vocab: show furigana (the class has not learned these kanji yet; follows the ふ toggle).
+          // Kanji deck: keep the bare kanji, because reading it IS the question.
+          : (isKanji ? esc(Dr.plainWord(c.front)) : rubyHtml(c)) + (isKanji && mode === 'meaning' ? '<div class="muted small">Chọn nghĩa</div>' : '');
+        // Word options (vocabulary) get furigana too; meanings and readings are plain text.
+        const optionHtml = o => {
+          if (kind !== 'word' || isKanji) return esc(o);
+          const card = pool.find(x => Dr.plainWord(x.front) === o);
+          return card ? rubyHtml(card) : esc(o);
+        };
         control = '<div class="options">' + q.options.map((o, n) =>
-          '<button type="button" data-opt="' + n + '" class="' + (answered && n === q.answer ? 'right' : answered && n === c._picked ? 'wrong' : '') + '"' + (answered ? ' disabled' : '') + '>' + esc(label(o)) + '</button>').join('') + '</div>';
+          '<button type="button" data-opt="' + n + '" class="' + (answered && n === q.answer ? 'right' : answered && n === c._picked ? 'wrong' : '') + '"' + (answered ? ' disabled' : '') + '>' + optionHtml(o) + '</button>').join('') + '</div>';
       }
       const reveal = answered ? '<p class="' + (c._ok ? 'ok' : 'no') + '">' + (c._ok ? '✓ Đúng' : '✗ Đáp án') + ': ' + rubyHtml(c) + ' (' + esc(c.reading || '') + ') · ' + esc(isKanji ? k.meaning + (k.hanviet ? ' · ' + k.hanviet : '') : c.back) + '</p>' +
         '<div class="actions"><button type="button" class="btn" data-qnext="1">Câu tiếp (Enter)</button></div>' : '';
@@ -309,7 +318,8 @@
       speak(c.reading || c.front);
       draw();
     };
-    if (mode === 'meaning' && isKanji) queue.forEach(c => { c._q = Dr.choice(Object.assign({}, c, { back: Dr.kanjiParts(c).meaning }), pool.map(x => Object.assign({}, x, { back: Dr.kanjiParts(x).meaning })), 'meaning'); });
+    queue.forEach(c => { delete c._q; delete c._qmode; delete c._picked; delete c._ok; });
+    if (mode === 'meaning' && isKanji) queue.forEach(c => { c._qmode = mode; c._q = Dr.choice(Object.assign({}, c, { back: Dr.kanjiParts(c).meaning }), pool.map(x => Object.assign({}, x, { back: Dr.kanjiParts(x).meaning })), 'meaning'); });
     handlers.opt = n => { if (answered) return; const c = queue[i]; c._picked = n; settle(n === c._q.answer); };
     handlers.typecheck = () => {
       if (answered) return;
