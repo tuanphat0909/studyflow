@@ -1,0 +1,80 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const C = require('../src/core/curriculum.js');
+
+const days = n => Array.from({ length: n }, (_, i) => '2026-12-' + String(i + 1).padStart(2, '0'));
+
+const language = {
+  type: 'language',
+  items: [
+    { id: 'v1', kind: 'vocab', lesson: 'Bài 1', cardIds: Array.from({ length: 30 }, (_, i) => 'w' + i) },
+    { id: 'g1', kind: 'grammar', lesson: 'Bài 1', title: 'N1はN2です' },
+    { id: 'g2', kind: 'grammar', lesson: 'Bài 1', title: 'か' },
+    { id: 'v2', kind: 'vocab', lesson: 'Bài 2', cardIds: Array.from({ length: 24 }, (_, i) => 'x' + i) },
+    { id: 'g3', kind: 'grammar', lesson: 'Bài 2', title: 'ここ/そこ' },
+  ],
+};
+
+test('language: every day gets a vocab chunk and one grammar point, in book order', () => {
+  const r = C.planDays(language, days(5), {});
+  assert.equal(r.days.length, 5);
+  const first = r.days[0];
+  assert.deepEqual(first.parts.map(p => p.kind), ['vocab', 'grammar']);
+  assert.equal(first.parts[1].ref, 'g1');
+  assert.ok(first.parts[0].cardIds.length >= 8 && first.parts[0].cardIds.length <= 15);
+  // grammar order kept, each exactly once
+  const grammar = r.days.flatMap(d => d.parts.filter(p => p.kind === 'grammar').map(p => p.ref));
+  assert.deepEqual(grammar, ['g1', 'g2', 'g3']);
+});
+
+test('language: every word is scheduled exactly once', () => {
+  const r = C.planDays(language, days(5), {});
+  const words = r.days.flatMap(d => d.parts.filter(p => p.kind === 'vocab').flatMap(p => p.cardIds));
+  assert.equal(words.length, 54);
+  assert.equal(new Set(words).size, 54);
+});
+
+test('a lesson\'s words come before or with its grammar, never after', () => {
+  const r = C.planDays(language, days(5), {});
+  const dayOfWord = id => r.days.findIndex(d => d.parts.some(p => p.kind === 'vocab' && p.cardIds.includes(id)));
+  const dayOfGrammar = id => r.days.findIndex(d => d.parts.some(p => p.ref === id));
+  assert.ok(dayOfWord('x0') <= dayOfGrammar('g3'));
+});
+
+test('review days at the end when there are more days than content', () => {
+  const r = C.planDays(language, days(10), { reviewDays: 2 });
+  assert.equal(r.days[8].parts[0].kind, 'review');
+  assert.equal(r.days[9].parts[0].kind, 'review');
+});
+
+test('too many items for the days: two grammar points share a day, with a warning', () => {
+  const r = C.planDays(language, days(2), {});
+  const grammar = r.days.flatMap(d => d.parts.filter(p => p.kind === 'grammar').map(p => p.ref));
+  assert.deepEqual(grammar, ['g1', 'g2', 'g3']);
+  assert.ok(r.warnings.length);
+});
+
+const problem = {
+  type: 'problem',
+  items: [{ id: 't1', kind: 'topic', lesson: 'Ch1' }, { id: 't2', kind: 'topic', lesson: 'Ch1' }, { id: 't3', kind: 'topic', lesson: 'Ch2' }],
+};
+
+test('problem subjects: one topic per day, then mixed practice days', () => {
+  const r = C.planDays(problem, days(5), { reviewDays: 0 });
+  assert.deepEqual(r.days.slice(0, 3).map(d => d.parts.map(p => p.ref)), [['t1'], ['t2'], ['t3']]);
+  assert.equal(r.days[3].parts[0].kind, 'mixed');
+  assert.deepEqual(r.days[3].parts[0].refs, ['t1', 't2', 't3']);
+});
+
+test('the day test mixes today\'s items with a little review of earlier days', () => {
+  const r = C.planDays(language, days(5), {});
+  assert.deepEqual(r.days[0].testFrom.previous, []);
+  assert.ok(r.days[2].testFrom.previous.length > 0);
+  assert.ok(r.days[2].testFrom.previous.every(ref => r.days[0].parts.concat(r.days[1].parts).some(p => p.ref === ref || (p.cardIds || []).includes(ref))));
+});
+
+test('dayLabel summarises the day in one line for the calendar', () => {
+  const r = C.planDays(language, days(5), {});
+  const titles = { g1: 'N1はN2です' };
+  assert.match(C.dayLabel(r.days[0], id => titles[id] || id), /^\d+ từ mới · N1はN2です$/);
+});
