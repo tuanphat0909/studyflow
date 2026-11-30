@@ -295,6 +295,27 @@
         { do: '[−1/(' + (p - 1) + 'x^' + (p - 1) + ')]₁^∞ = 1/' + (p - 1), mistake: 'Forgetting to divide by ' + (p - 1) + ' in the antiderivative.' },
       ], () => integrate(x => x ** -p, 1, 2000, 1e-3));
     },
+    // Extra: exponential growth (separable dy/dt = ky)
+    'm-t21': rnd => {
+      const y0 = pick([100, 200, 300, 500, 1000], rnd);
+      const T = ri(2, 6, rnd);
+      const n = ri(2, 4, rnd);
+      const v = y0 * 2 ** n;
+      return num('A population starts at ' + y0 + ' and doubles every ' + T + ' hours (dy/dt = ky). How many after ' + n * T + ' hours?', v, null, [
+        { do: 'dy/dt = ky ⇒ y = ' + y0 + '·e^(kt); doubling every ' + T + ' h ⇒ y = ' + y0 + '·2^(t/' + T + ')' },
+        { do: 't = ' + n * T + ': 2^' + n + ' = ' + 2 ** n, mistake: 'Treating the growth as linear: ' + y0 + ' + ' + n + '·' + y0 + '.' },
+        { do: 'y = ' + y0 + '·' + 2 ** n + ' = ' + v },
+      ], () => { const k = Math.log(2) / T; return y0 * Math.exp(k * n * T); });
+    },
+    // Extra: volume of revolution by disks
+    'm-t22': rnd => {
+      const a = ri(1, 3, rnd);
+      const b = ri(1, 3, rnd);
+      return num('Rotate y = ' + a + 'x, 0 ≤ x ≤ ' + b + ', about the x-axis. The volume is kπ. Find k.', a * a * b ** 3 / 3, frac(a * a * b ** 3, 3), [
+        { do: 'V = π∫₀^' + b + ' (' + a + 'x)² dx = π∫₀^' + b + ' ' + a * a + 'x² dx', mistake: 'Forgetting to square the radius ' + a + 'x.' },
+        { do: '= π·' + a * a + '·' + b ** 3 + '/3 = ' + frac(a * a * b ** 3, 3) + 'π' },
+      ], () => integrate(x => (a * x) ** 2, 0, b));
+    },
   };
 
   function generate(topicId, count, rnd) {

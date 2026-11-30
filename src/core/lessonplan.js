@@ -45,7 +45,7 @@
     const contentDates = usable.slice(0, usable.length - tail);
     const items = resolveItems(curriculum, cards);
     const plan = Curriculum.planDays({ type: curriculum.type, items }, contentDates, { reviewDays: review });
-    plan.days.forEach(d => { out[d.date] = { parts: d.parts, testFrom: d.testFrom, phase: d.parts[0] && d.parts[0].kind === 'review' ? 'review' : 'learn' }; });
+    plan.days.forEach(d => { out[d.date] = { parts: d.parts, testFrom: d.testFrom, phase: d.parts.some(p => p.kind === 'review') ? 'review' : 'learn' }; });
     const tailKinds = tail === 3 ? ['mock', 'correction', 'eve'] : tail === 1 ? ['eve'] : [];
     usable.slice(usable.length - tail).forEach((d, i) => { out[d] = { parts: [{ kind: tailKinds[i] }], phase: tailKinds[i] }; });
     return { ...out, __warnings: plan.warnings };
