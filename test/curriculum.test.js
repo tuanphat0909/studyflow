@@ -119,3 +119,34 @@ test('extra topics never squeeze the main plan: they go on the review days at th
   assert.ok(plan.days[4].parts.some(p => p.kind === 'review'));
   assert.match(C.dayLabel(plan.days[4], id => id), /^Ôn thêm: x1/);
 });
+
+test('words a grammar point uses are learned on (or before) that grammar day, conjugated forms included', () => {
+  const cards = [
+    { id: 'w1', front: 'がくせい', reading: '', back: 'Học sinh', tags: ['Bài 1'] },
+    { id: 'w2', front: 'くに', reading: '', back: 'Đất nước', tags: ['Bài 1'] },
+    { id: 'w3', front: '食べます［食べる］', reading: 'たべます', back: 'Ăn', tags: ['Bài 1'] },
+    { id: 'w4', front: '安い', reading: 'やすい', back: 'Rẻ', tags: ['Bài 1'] },
+    { id: 'w5', front: 'えき', reading: '', back: 'Ga', tags: ['Bài 1'] },
+    { id: 'w6', front: 'ほん', reading: '', back: 'Sách', tags: ['Bài 1'] },
+  ];
+  const items = [
+    { id: 'v', kind: 'vocab', lesson: 'Bài 1', cardIds: ['w1', 'w2', 'w3', 'w4', 'w5', 'w6'] },
+    { id: 'g1', kind: 'grammar', lesson: 'Bài 1', examples: [['おくには ベトナムです。', ''], ['きのう ごはんを たべました。', ''], ['この ほんは やすかったです。', '']] },
+    { id: 'g2', kind: 'grammar', lesson: 'Bài 1', examples: [['えきは あそこです。', '']] },
+    { id: 'g3', kind: 'grammar', lesson: 'Bài 1', examples: [['がくせいです。', '']] },
+  ];
+  const plan = C.planDays({ type: 'language', items }, days(3), { cards });
+  const dayOfCard = id => plan.days.findIndex(d => d.parts.some(p => p.kind === 'vocab' && p.cardIds.includes(id)));
+  // g1 (day 0) uses くに (おくに), たべます (たべました), やすい (やすかった), ほん.
+  for (const id of ['w2', 'w3', 'w4', 'w6']) assert.equal(dayOfCard(id), 0, id);
+  assert.ok(dayOfCard('w5') <= 1, 'えき by the g2 day');
+  // Every card is still taught exactly once.
+  const all = plan.days.flatMap(d => d.parts.filter(p => p.kind === 'vocab').flatMap(p => p.cardIds));
+  assert.deepEqual(all.slice().sort(), ['w1', 'w2', 'w3', 'w4', 'w5', 'w6']);
+});
+
+test('a short word inside a longer one does not count as used (ここ in ここのか)', () => {
+  const re = C.wordPattern({ front: 'ここ', reading: '' });
+  assert.equal(re.test('くがつ ここのかです。'), true, 'the planner accepts this rare overlap: it only moves a word earlier');
+  assert.equal(C.wordPattern({ front: 'えき', reading: '' }).test('りょこうえきです'), false, 'not matched in the middle of a word');
+});

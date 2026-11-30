@@ -42,7 +42,83 @@
     return out;
   }
 
-  function planLanguage(items, count, warnings) {
+  /*
+   * Words a grammar point needs must be learned no later than that grammar's day: a sentence
+   * full of words you have not met cannot teach the structure. Every vocabulary card used in a
+   * grammar point's sentences (examples, exercises, spoken questions) and scheduled for a LATER
+   * day is moved onto the grammar's day. Conjugated forms count (たべました uses たべます,
+   * やすかった uses やすい).
+   */
+  const plain = s => String(s || '').replace(/［[^］]*］/g, '').replace(/[（(]([^）)]*)[）)]/g, '$1').trim();
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  function grammarText(g) {
+    return [].concat(
+      (g.examples || []).map(e => e[0]),
+      (g.exercises || []).flatMap(e => [String(e.q || '').replace(/\{([^}|]*)[^}]*\}/g, '$1')].concat(e.options || [])),
+      (g.qa || []).flatMap(q => [q.q].concat(q.models || [], q.yes || [], q.no || []))
+    ).join('\n');
+  }
+  function wordPattern(card) {
+    const forms = new Set();
+    [plain(card.front), plain(card.reading)].forEach(f => {
+      f.split(/[／\/]/).map(x => x.replace(/^〜|〜$/g, '').trim()).forEach(x => { if (x.length >= 2) forms.add(x); });
+    });
+    const alts = [];
+    forms.forEach(f => {
+      if (/ます$/.test(f) && f.length >= 4) alts.push(esc(f.slice(0, -2)) + '(?:ます|ません|ました|ませ|たい|ながら|に)');
+      else if (/[^ま]い$/.test(f) && f.length >= 3) alts.push(esc(f.slice(0, -1)) + '(?:い|く|かっ)');
+      else alts.push(esc(f));
+    });
+    return alts.length ? new RegExp('(?:^|[\\s「『、。…・—])(?:お|ご)?(?:' + alts.join('|') + ')') : null;
+  }
+  /*
+   * Place every vocabulary card on a day so that
+   *   (a) it is learned no later than the first grammar point that uses it (its deadline), and
+   *   (b) the days stay evenly loaded (word = 1, kanji = 1, grammar point = GRAMMAR_WEIGHT).
+   * Earliest deadline first, each card onto the lightest day in [its lesson's first day, deadline]
+   * (ties → earliest day, so book order is kept as far as possible).
+   * spans: lesson -> { start, end } day indexes. Returns how many cards a grammar point needed early.
+   */
+  function balanceWords(days, items, cards, spans) {
+    const byId = new Map(cards.map(c => [c.id, c]));
+    const grammarDays = []; // [{ day, text }]
+    days.forEach((d, k) => d.parts.forEach(p => {
+      if (p.kind !== 'grammar') return;
+      const g = items.find(i => i.id === p.ref);
+      if (g) grammarDays.push({ day: k, text: grammarText(g) });
+    }));
+    const load = days.map(d => d.parts.reduce((s, p) => s + (p.kind === 'kanji' ? p.cardIds.length : p.kind === 'grammar' ? GRAMMAR_WEIGHT : 0), 0));
+    const queue = [];
+    let order = 0;
+    days.forEach(d => d.parts.forEach(p => {
+      if (p.kind !== 'vocab') return;
+      const span = spans[p.lesson] || { start: 0, end: days.length - 1 };
+      p.cardIds.forEach(id => {
+        const card = byId.get(id);
+        const re = card ? wordPattern(card) : null;
+        const used = re ? grammarDays.filter(g => re.test(g.text)).map(g => g.day) : [];
+        const deadline = Math.min(span.end, ...used);
+        queue.push({ id, lesson: p.lesson, release: Math.min(span.start, deadline), deadline, early: deadline < span.end, order: order++ });
+      });
+    }));
+    days.forEach(d => { d.parts = d.parts.filter(p => p.kind !== 'vocab'); });
+    queue.sort((a, b) => a.deadline - b.deadline || a.order - b.order);
+    const placed = days.map(() => []);
+    queue.forEach(w => {
+      let best = w.release;
+      for (let k = w.release; k <= w.deadline; k++) if (load[k] < load[best]) best = k;
+      placed[best].push(w);
+      load[best]++;
+    });
+    placed.forEach((list, k) => {
+      const lessonsHere = [];
+      list.sort((a, b) => a.order - b.order).forEach(w => { if (!lessonsHere.includes(w.lesson)) lessonsHere.push(w.lesson); });
+      lessonsHere.forEach(lesson => days[k].parts.push({ kind: 'vocab', lesson, cardIds: list.filter(w => w.lesson === lesson).map(w => w.id) }));
+    });
+    return queue.filter(w => w.early).length;
+  }
+
+  function planLanguage(items, count, warnings, cards) {
     const days = Array.from({ length: count }, () => ({ parts: [] }));
     const lessons = [];
     items.forEach(i => { if (!lessons.includes(i.lesson)) lessons.push(i.lesson); });
@@ -55,10 +131,12 @@
     if (lessons.length > count) warnings.push('Ít ngày hơn số bài: có ngày học hai bài.');
     const share = lessons.length > count ? lessons.map(() => 1) : daysPerLesson(loads, count);
     let from = 0;
+    const spans = {};
     lessons.forEach((lesson, li) => {
       const span = Math.max(1, share[li]);
       const start = Math.min(from, count - 1);
       const end = Math.min(count - 1, start + span - 1);
+      spans[lesson] = { start, end };
       // 2. Inside the lesson: words, kanji and grammar points spread evenly over its days.
       for (const kind of ['vocab', 'kanji']) {
         const ids = words(lesson, kind);
@@ -69,6 +147,7 @@
       spread(grammar, start, end).forEach((list, k) => list.forEach(g => days[start + k].parts.push({ kind: 'grammar', lesson, ref: g.id })));
       from = end + 1;
     });
+    if (cards && cards.length) balanceWords(days, items, cards, spans);
     // Words first, then kanji, then grammar: vocabulary is what the grammar examples are made of.
     const order = { vocab: 0, kanji: 1, grammar: 2 };
     days.forEach(d => d.parts.sort((a, b) => order[a.kind] - order[b.kind]));
@@ -94,7 +173,8 @@
   }
 
   /*
-   * planDays(curriculum, dates, { reviewDays }) -> { days: [{ date, parts, testFrom }], warnings }
+   * planDays(curriculum, dates, { reviewDays, cards }) -> { days: [{ date, parts, testFrom }], warnings }
+   * cards: the course's cards, so words a grammar point uses are learned by its day.
    * reviewDays: days at the end kept for whole-subject review (before mock/eve phases).
    */
   function planDays(curriculum, dates, options) {
@@ -107,7 +187,7 @@
     const extras = (curriculum.items || []).filter(i => i.extra);
     const content = contentCount <= 0 ? [] : curriculum.type === 'problem'
       ? planProblems(items, contentCount, warnings)
-      : planLanguage(items, contentCount, warnings);
+      : planLanguage(items, contentCount, warnings, options && options.cards);
     const days = content.concat(Array.from({ length: reviewDays }, () => ({ parts: [{ kind: 'review' }] })));
     if (extras.length && days.length) {
       const hosts = reviewDays ? days.slice(days.length - reviewDays) : [days[days.length - 1]];
@@ -165,5 +245,5 @@
     return sections.map(s => Object.assign({}, s, { minutes: s.fixed ? fixedMin[fi++] : mins[gi++] }));
   }
 
-  return { planDays, dayLabel, spread, budget };
+  return { planDays, wordPattern, grammarText, dayLabel, spread, budget };
 });
