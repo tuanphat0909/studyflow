@@ -8,9 +8,14 @@
 
   const BASE = '../../assets/emoji/';
 
+  // The pictures bundled in assets/emoji. An unknown name falls back to sparkles instead of
+  // showing a broken image.
+  const AVAILABLE = new Set(['alarm', 'bed', 'blossom', 'books', 'brain', 'calendar', 'check', 'coffee', 'desktop', 'dinner', 'fire', 'gear',
+    'graduation', 'headphone', 'laptop', 'memo', 'moon', 'party', 'pencil', 'ruler', 'school', 'seedling', 'sparkles', 'speech', 'star', 'sunrise', 'tea', 'trophy']);
   // <img> for one emoji; decorative, so alt is empty (the text next to it says what it is).
   function emo(name, cls) {
-    return '<img class="emo' + (cls ? ' ' + cls : '') + '" src="' + BASE + name + '.png" alt="" draggable="false">';
+    const file = AVAILABLE.has(name) ? name : 'sparkles';
+    return '<img class="emo' + (cls ? ' ' + cls : '') + '" src="' + BASE + file + '.png" alt="" draggable="false">';
   }
 
   // Which picture stands for a subject: by id first, then by words in its name.
