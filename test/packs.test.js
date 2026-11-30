@@ -44,3 +44,13 @@ test('external app links must point to an existing local .html file', () => {
   assert.equal(validatePack(Object.assign({}, base, { external: { path: 'C:/Windows/notepad.exe' } }), file).external, null);
   assert.equal(validatePack(Object.assign({}, base, { external: { path: 'missing.html' } }), file).external, null);
 });
+
+test('curricula keep their exam date (plans must stop at the exam)', () => {
+  const { listCurricula } = require('../src/main/packs.js');
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'c.json'), JSON.stringify({ app: 'StudyFlow', kind: 'curriculum', subjectId: 's', type: 'language', examDate: '2026-12-22', items: [{ id: 'a', kind: 'grammar' }] }));
+  fs.writeFileSync(path.join(dir, 'bad.json'), JSON.stringify({ app: 'StudyFlow', kind: 'curriculum', subjectId: 's', type: 'weird', items: [] }));
+  const list = listCurricula(dir);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].examDate, '2026-12-22');
+});

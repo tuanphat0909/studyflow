@@ -54,4 +54,38 @@ function listPacks(dir) {
   return packs.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-module.exports = { listPacks, validatePack };
+/*
+ * Curricula: the teacher's plan for a subject (vocab/grammar, problem types, PE exam guides).
+ * { app: 'StudyFlow', kind: 'curriculum', subjectId, type: 'language'|'problem'|'pe', title, items: [...] }
+ * Item content is rendered as text only by the lesson window, never as HTML.
+ */
+function listCurricula(dir) {
+  if (!dir || !fs.existsSync(dir)) return [];
+  const out = [];
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.toLowerCase().endsWith('.json')) continue;
+    const file = path.join(dir, name);
+    try {
+      if (fs.statSync(file).size > MAX_PACK_BYTES) continue;
+      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!data || data.app !== 'StudyFlow' || data.kind !== 'curriculum' || !isString(data.subjectId)) continue;
+      if (!['language', 'problem', 'pe'].includes(data.type) || !Array.isArray(data.items)) continue;
+      out.push({
+        subjectId: data.subjectId, type: data.type, title: isString(data.title) ? data.title : data.subjectId,
+        // The plan must stop at the exam: losing this field silently stretched plans past it.
+        examDate: isString(data.examDate) && /^\d{4}-\d{2}-\d{2}$/.test(data.examDate) ? data.examDate : '',
+        items: data.items.filter(i => i && isString(i.id) && isString(i.kind)), file,
+      });
+    } catch (e) { /* a broken file must not hide the others */ }
+  }
+  return out;
+}
+
+// Paths a curriculum names (exam folders, notes files): the only ones the app will open.
+function curriculumPaths(curricula) {
+  const paths = new Set();
+  curricula.forEach(c => c.items.forEach(i => { ['folder', 'notesFile'].forEach(k => { if (isString(i[k])) paths.add(path.resolve(i[k])); }); }));
+  return paths;
+}
+
+module.exports = { listPacks, validatePack, listCurricula, curriculumPaths };
