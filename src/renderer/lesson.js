@@ -479,20 +479,74 @@
     const body = $('gbody');
 
     if (mode === 'learn') {
+      // Taught like a teacher would: goal → conjugation table / pattern → rules and irregulars →
+      // each example followed at once by a similar sentence to try → only then the exercises.
+      const guided = g.guided || [];
+      const shownExamples = guided.length ? examples.filter(e => !guided.some(x => x[0] === e[0])) : examples;
+      const tableHtml = g.table ? '<div class="conj-wrap"><table class="conj"><thead><tr>' + g.table.head.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+        g.table.rows.map(r => '<tr>' + r.map((c, k) => (k === 0 ? '<th>' : '<td>') + esc(c) + (k === 0 ? '</th>' : '</td>')).join('') + '</tr>').join('') + '</tbody></table></div>' : '';
+      const rules = (g.rules || []).concat(g.explain && !g.rules ? [g.explain] : []);
       body.innerHTML =
-        '<div class="form-box">' + (g.form || []).map(f => '<div>' + esc(f) + '</div>').join('') + '</div>' +
-        (g.explain ? '<p>' + esc(g.explain) + '</p>' : '') +
-        '<h3>Câu ví dụ</h3><ul class="examples">' + examples.map(e =>
-          '<li><button type="button" class="speak" data-speak="' + esc(e[0]) + '">🔊</button><span class="jp">' + esc(e[0]) + '</span><span class="muted">' + esc(e[1]) + '</span></li>').join('') + '</ul>' +
+        (g.goal ? '<div class="goal-box">' + window.UI.emo('star', 'sm') + '<div><strong>Học xong bạn sẽ</strong><span>' + esc(g.goal) + '</span></div></div>' : '') +
+        '<h3>' + window.UI.emo('memo', 'sm') + (g.table ? 'Bảng chia' : 'Công thức') + '</h3>' +
+        (tableHtml || '<div class="form-box">' + (g.form || []).map(f => '<div>' + esc(f) + '</div>').join('') + '</div>') +
+        (rules.length ? '<h3>' + window.UI.emo('brain', 'sm') + 'Quy tắc cần nhớ</h3><ul class="rules">' + rules.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' : '') +
         (g.note ? '<p class="note-box">⚠ ' + esc(g.note) + '</p>' : '') +
-        '<div class="card-head"><h3>Bài tập</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>';
+        (guided.length ? '<h3>' + window.UI.emo('pencil', 'sm') + 'Ví dụ → thử làm ngay</h3><ol class="guided">' + guided.map((x, i) =>
+          '<li><div class="g-example"><button type="button" class="speak" data-speak="' + esc(x[0]) + '">🔊</button><span class="jp">' + esc(x[0]) + '</span><span class="muted">' + esc(x[1]) + '</span></div>' +
+          '<div class="g-try" id="try-' + i + '"></div></li>').join('') + '</ol>' : '') +
+        (shownExamples.length ? '<details class="more-ex"' + (guided.length ? '' : ' open') + '><summary>' + (guided.length ? 'Thêm ' + shownExamples.length + ' câu ví dụ' : 'Câu ví dụ') + '</summary><ul class="examples">' + shownExamples.map(e =>
+          '<li><button type="button" class="speak" data-speak="' + esc(e[0]) + '">🔊</button><span class="jp">' + esc(e[0]) + '</span><span class="muted">' + esc(e[1]) + '</span></li>').join('') + '</ul></details>' : '') +
+        '<div id="ex-gate"></div>' +
+        '<div class="card-head" id="ex-head"' + (guided.length ? ' hidden' : '') + '><h3>' + window.UI.emo('target', 'sm') + 'Bài tập</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"' + (guided.length ? ' hidden' : '') + '></div>';
       // Authored exercises first, then many generated from the examples (cloze on the grammar,
       // pick the sentence, listen, word in context), so one point is practised in many ways.
       const lessonCards = cards.filter(c => c.tags[0] === g.lesson);
       const generated = Dr.shuffle(Dr.fromExamples(g, lessonCards.length >= 4 ? lessonCards : cards, sameLesson));
-      exerciseBlock((g.exercises || []).concat(generated), states => {
-        if (!progress().done[key]) { markDone(key); toast('Xong phần ngữ pháp', states.filter(s => s.result).length + '/' + states.length + ' câu đúng. Thử thêm Sắp xếp câu để nhớ trật tự từ.'); }
-      });
+      const startExercises = () => {
+        $('ex-head').hidden = false; $('exercises').hidden = false; $('ex-gate').innerHTML = '';
+        exerciseBlock((g.exercises || []).concat(generated), states => {
+          if (!progress().done[key]) { markDone(key); toast('Xong phần ngữ pháp', states.filter(s => s.result).length + '/' + states.length + ' câu đúng. Thử thêm Sắp xếp câu để nhớ trật tự từ.'); }
+        });
+      };
+      if (!guided.length) { startExercises(); return; }
+      // "Try it" right under each example: same pattern, one blank; Enter checks, the full
+      // sentence is read aloud; the exercises open once every try has been answered.
+      const tries = guided.map(() => ({}));
+      const drawTry = i => {
+        const x = guided[i];
+        const st = tries[i];
+        const c = K.parseCloze(x[2]);
+        $('try-' + i).innerHTML = '<span class="try-label">Thử làm:</span><span class="ex-q">' + c.parts.map((t, b) => esc(t) + (b < c.blanks.length
+          ? '<input class="blank try-blank" data-try="' + i + '" data-b="' + b + '" autocomplete="off"' + (st.done ? ' disabled value="' + esc((st.values || [])[b] || '') + '"' : '') + '>' : '')).join('') + '</span>' +
+          (x[3] ? '<span class="muted small try-vi">' + esc(x[3]) + '</span>' : '') +
+          (st.done ? (st.ok ? '<span class="ok">✓ Đúng</span>' : '<span class="no">✗ Đáp án: <strong>' + esc(c.blanks.map(bl => bl[0]).join(' / ')) + '</strong></span>')
+            : '<button type="button" class="btn small" data-trycheck="' + i + '">Kiểm tra</button>');
+      };
+      const gate = () => {
+        const left = tries.filter(t => !t.done).length;
+        $('ex-gate').innerHTML = left ? '<p class="muted small gate-line">Còn ' + left + ' câu "Thử làm" · <button type="button" class="btn ghost small" data-act="skip-tries">Bỏ qua, làm bài tập luôn</button></p>' : '';
+        if (!left && $('exercises').hidden) startExercises();
+      };
+      handlers.trycheck = i => {
+        const x = guided[i];
+        const c = K.parseCloze(x[2]);
+        const st = tries[i];
+        if (st.done) return;
+        st.values = c.blanks.map((_, b) => (document.querySelector('.try-blank[data-try="' + i + '"][data-b="' + b + '"]') || {}).value || '');
+        st.ok = c.blanks.every((acc, b) => K.checkText(st.values[b], acc));
+        st.done = true;
+        speak(c.parts.map((t, b) => t + (c.blanks[b] ? c.blanks[b][0] : '')).join(''));
+        drawTry(i);
+        gate();
+        const next = document.querySelector('.try-blank:not([disabled])');
+        if (next) next.focus();
+      };
+      handlers.skipTries = startExercises;
+      guided.forEach((_, i) => drawTry(i));
+      gate();
+      const first = document.querySelector('.try-blank');
+      if (first) first.focus();
       return;
     }
 
@@ -806,7 +860,7 @@
   }
 
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-section],[data-act],[data-go],[data-check],[data-choice],[data-diag],[data-speak],[data-next-step],[data-open],[data-vmode],[data-furi],[data-card],[data-reveal],[data-mleft],[data-mright],[data-opt],[data-typecheck],[data-qnext],[data-gmode],[data-pick],[data-unpick],[data-rcheck],[data-rnext],[data-sshow],[data-snext],[data-scope],[data-qashow],[data-qacheck],[data-qanext]');
+    const t = e.target.closest('[data-section],[data-act],[data-go],[data-check],[data-choice],[data-diag],[data-speak],[data-next-step],[data-open],[data-vmode],[data-furi],[data-card],[data-reveal],[data-mleft],[data-mright],[data-opt],[data-typecheck],[data-qnext],[data-gmode],[data-pick],[data-unpick],[data-rcheck],[data-rnext],[data-sshow],[data-snext],[data-scope],[data-qashow],[data-qacheck],[data-qanext],[data-trycheck]');
     if (!t) return;
     if (t.dataset.section) return openSection(t.dataset.section);
     const d = t.dataset;
@@ -824,6 +878,7 @@
     if (d.unpick !== undefined) return handlers.unpick(Number(d.unpick));
     if (d.rcheck) return handlers.rcheck();
     if (d.rnext) return handlers.rnext();
+    if (d.trycheck !== undefined && handlers.trycheck) return handlers.trycheck(Number(d.trycheck));
     if (d.qashow) return handlers.qashow();
     if (d.qacheck) return handlers.qacheck();
     if (d.qanext) return handlers.qanext();
@@ -848,6 +903,7 @@
     if (act === 'practice' && bridge) return bridge.openPractice(subjectId, '');
     if (act === 'finish-test' && handlers.finishTest) return handlers.finishTest();
     if (act === 'more-problems' && handlers.moreProblems) return handlers.moreProblems();
+    if (act === 'skip-tries' && handlers.skipTries) return handlers.skipTries();
   });
   document.addEventListener('change', e => {
     if (e.target.dataset.checklist !== undefined && handlers.checklist) handlers.checklist(Number(e.target.dataset.checklist), e.target.checked);
@@ -865,6 +921,13 @@
     if (e.target.id === 'qa-answer') return handlers.qacheck();
     if (document.querySelector('[data-qanext]') && !e.target.closest('input')) return handlers.qanext();
     if (!e.target.closest('input') && document.querySelector('[data-qnext]')) return handlers.qnext();
+    const tryInput = e.target.closest('input.try-blank');
+    if (tryInput) {
+      const same = [...document.querySelectorAll('input.try-blank[data-try="' + tryInput.dataset.try + '"]')];
+      const after = same[same.indexOf(tryInput) + 1];
+      if (after) { after.focus(); return; }
+      return handlers.trycheck(Number(tryInput.dataset.try));
+    }
     const input = e.target.closest('input.blank, input.answer');
     if (input && input.classList.contains('blank')) {
       const blanks = [...document.querySelectorAll('input.blank[data-ex="' + input.dataset.ex + '"]')];

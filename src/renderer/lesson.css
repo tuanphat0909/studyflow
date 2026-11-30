@@ -93,3 +93,30 @@ ruby rt { font-size: 0.45em; color: var(--muted); }
 .vi-line { display: block; margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--muted); }
 .form-box > div + div { margin-top: 6px; }
 .tips li { margin-bottom: 6px; }
+
+/* ---------- guided grammar lesson: goal → table → rules → example + try → exercises ---------- */
+#gbody h3 { display: flex; align-items: center; gap: 2px; margin-top: 22px; }
+.goal-box { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 14px; background: var(--accent-soft); margin: 6px 0 4px; }
+.goal-box strong { display: block; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--accent); }
+.goal-box span { font-size: 16px; }
+.conj-wrap { overflow-x: auto; margin: 6px 0 4px; }
+.conj { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.conj th, .conj td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--line); }
+.conj thead th { background: var(--accent-soft); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--text); }
+.conj tbody th { font-weight: 600; color: var(--muted); font-size: 14px; white-space: nowrap; }
+.conj tbody tr:last-child th, .conj tbody tr:last-child td { border-bottom: 0; }
+.conj td { font-size: 17px; }
+.rules { margin: 4px 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; font-size: 15px; }
+.guided { list-style: none; counter-reset: g; padding: 0; margin: 4px 0; display: flex; flex-direction: column; gap: 12px; }
+.guided > li { counter-increment: g; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); }
+.g-example { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; }
+.g-example .jp { font-size: 18px; }
+.g-example .muted { grid-column: 2; font-size: 14px; }
+.g-try { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.try-label { font-size: 13px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }
+.g-try .ex-q { font-size: 17px; }
+.try-vi { flex-basis: 100%; }
+.g-try .ok, .g-try .no { font-weight: 600; }
+.more-ex { margin: 14px 0 4px; }
+.more-ex summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.gate-line { margin: 16px 0 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
