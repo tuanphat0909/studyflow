@@ -150,3 +150,16 @@ test('a short word inside a longer one does not count as used (ここ in ここ�
   assert.equal(re.test('くがつ ここのかです。'), true, 'the planner accepts this rare overlap: it only moves a word earlier');
   assert.equal(C.wordPattern({ front: 'えき', reading: '' }).test('りょこうえきです'), false, 'not matched in the middle of a word');
 });
+
+test('each day has at most one vocabulary section', () => {
+  const cards = Array.from({ length: 12 }, (_, i) => ({ id: 'c' + i, front: 'ことば' + 'あいうえおかきくけこさし'[i], reading: '', back: 'x', tags: [i < 6 ? 'Bài 1' : 'Bài 2'] }));
+  const items = [
+    { id: 'v1', kind: 'vocab', lesson: 'Bài 1', cardIds: cards.slice(0, 6).map(c => c.id) },
+    { id: 'g1', kind: 'grammar', lesson: 'Bài 1', examples: [['ことばか ことばき です。', '']] },
+    { id: 'v2', kind: 'vocab', lesson: 'Bài 2', cardIds: cards.slice(6).map(c => c.id) },
+    { id: 'g2', kind: 'grammar', lesson: 'Bài 2', examples: [['ことばさ です。', '']] },
+  ];
+  const plan = C.planDays({ type: 'language', items }, days(4), { cards });
+  plan.days.forEach(d => assert.ok(d.parts.filter(p => p.kind === 'vocab').length <= 1, JSON.stringify(d.parts)));
+  assert.equal(plan.days.flatMap(d => d.parts.filter(p => p.kind === 'vocab').flatMap(p => p.cardIds)).length, 12);
+});

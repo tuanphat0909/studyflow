@@ -110,10 +110,15 @@
       placed[best].push(w);
       load[best]++;
     });
+    // ONE vocabulary section per day (words pulled from a later lesson join it), labelled with
+    // the lesson most of its words belong to.
     placed.forEach((list, k) => {
-      const lessonsHere = [];
-      list.sort((a, b) => a.order - b.order).forEach(w => { if (!lessonsHere.includes(w.lesson)) lessonsHere.push(w.lesson); });
-      lessonsHere.forEach(lesson => days[k].parts.push({ kind: 'vocab', lesson, cardIds: list.filter(w => w.lesson === lesson).map(w => w.id) }));
+      if (!list.length) return;
+      list.sort((a, b) => a.order - b.order);
+      const count = {};
+      list.forEach(w => { count[w.lesson] = (count[w.lesson] || 0) + 1; });
+      const lesson = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+      days[k].parts.push({ kind: 'vocab', lesson, cardIds: list.map(w => w.id) });
     });
     return queue.filter(w => w.early).length;
   }
