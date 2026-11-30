@@ -65,3 +65,30 @@ test('setMany writes several keys in one go (used for migration)', () => {
   s.setMany({ a: 1, b: { c: 2 } });
   assert.deepEqual(createStore({ dir, today: () => '2026-11-30' }).load().data, { a: 1, b: { c: 2 } });
 });
+
+test('a missing data file is restored from a backup, never treated as a first run', () => {
+  const dir = tmp();
+  const s = createStore({ dir, today: () => '2026-11-30' });
+  s.set('sf.settings', { eveningStart: '18:00' });
+  fs.unlinkSync(path.join(dir, 'data.json'));
+  const r = createStore({ dir, today: () => '2026-11-30' }).load();
+  assert.equal(r.ok, true);
+  assert.equal(r.firstRun, undefined);
+  assert.deepEqual(r.data['sf.settings'], { eveningStart: '18:00' });
+  assert.ok(fs.existsSync(path.join(dir, 'data.json')), 'data file is written back');
+});
+
+test('a missing data file with only the mirror backup left is restored from the mirror', () => {
+  const dir = tmp();
+  const mirrorDir = tmp();
+  createStore({ dir, mirrorDir, today: () => '2026-11-30' }).set('sf.settings', { eveningStart: '18:00' });
+  fs.rmSync(dir, { recursive: true, force: true });
+  const r = createStore({ dir, mirrorDir, today: () => '2026-11-30' }).load();
+  assert.deepEqual(r.data['sf.settings'], { eveningStart: '18:00' });
+});
+
+test('a true first run (no data file, no backups anywhere) starts empty', () => {
+  const r = createStore({ dir: tmp(), mirrorDir: tmp(), today: () => '2026-11-30' }).load();
+  assert.equal(r.firstRun, true);
+  assert.deepEqual(r.data, {});
+});

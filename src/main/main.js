@@ -23,7 +23,10 @@ function localDay() {
 function openStore() {
   const packs = readConfig().packsDir;
   // Backups are mirrored next to the packs folder, i.e. inside the user's own study folder.
-  const mirrorDir = packs ? path.join(path.dirname(packs), 'backups') : '';
+  // A run with its own --user-data-dir (checks on a copy of the data) must never write into the
+  // user's real backup folder: it would replace today's real backup with the copy.
+  const ownDataDir = process.argv.some(a => a.startsWith('--user-data-dir'));
+  const mirrorDir = packs && !ownDataDir ? path.join(path.dirname(packs), 'backups') : '';
   store = createStore({ dir: app.getPath('userData'), mirrorDir, today: localDay });
   storeState = store.load();
 }
