@@ -79,6 +79,7 @@
 
   // ---------- plan cache (a whole week at a time: days depend on each other) ----------
   const weekCache = new Map();
+  const ddmm = d => String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0');
   function weekOf(date) {
     const key = S.dateKey(S.startOfWeek(date));
     if (!weekCache.has(key)) weekCache.set(key, S.buildWeek(date, settings));
@@ -406,10 +407,22 @@
         planned += b.end - b.start;
         if (done[b.id]) finished += b.end - b.start;
       }));
-      if (!planned) return '';
+      const dUntil = S.daysUntil(ex.date, new Date());
+      if (!planned) {
+        // No prep this week, but an upcoming exam must stay visible with its prep days,
+        // otherwise it looks as if the exam was deleted.
+        if (dUntil === null || dUntil < 0) return '';
+        const examDay = S.parseDate(ex.date);
+        const prepDays = weekOf(S.addDays(examDay, -7)).concat(weekOf(examDay))
+          .filter(d => d.blocks.some(b => b.prep && b.subjectId.startsWith('exam-' + ex.id + '-')))
+          .map(d => ddmm(d.date));
+        return '<div class="stat" style="--c:var(--c-exam)"><div class="stat-head"><strong>Thi ' + esc(ex.name) + ' · ' +
+          esc(ddmm(examDay)) + '</strong>' +
+          '<em class="exam' + (dUntil <= 14 ? ' soon' : '') + '">' + (dUntil === 0 ? 'Thi hôm nay' : 'Thi sau ' + dUntil + ' ngày') + '</em>' +
+          '<span>' + (prepDays.length ? 'Ôn ngày ' + esc(prepDays.join(', ')) : '') + '</span></div></div>';
+      }
       plannedAll += planned;
       doneAll += finished;
-      const dUntil = S.daysUntil(ex.date, new Date());
       return '<div class="stat" style="--c:var(--c-exam)"><div class="stat-head"><strong>Ôn thi ' + esc(ex.name) + '</strong>' +
         (dUntil !== null && dUntil >= 0 ? '<em class="exam soon">' + (dUntil === 0 ? 'Thi hôm nay' : 'Thi sau ' + dUntil + ' ngày') + '</em>' : '') +
         '<span>' + durationLabel(finished) + ' / ' + durationLabel(planned) + '</span></div>' +
@@ -541,23 +554,30 @@
     const packs = packInfo.packs.filter(p => p.cards.length || p.problems.length);
     if (!packs.length) { card.hidden = true; return; }
     card.hidden = false;
-    // One row per subject (several packs for one subject are added together).
+    // One row per subject and deck: vocabulary and Kanji are separate decks, so the student
+    // always knows which one they are reviewing (several packs of one subject add together).
     const bySubject = {};
     packs.forEach(p => {
       const items = p.cards.concat(p.problems);
-      const s = window.SRS.stats(items, srs, today);
-      const row = bySubject[p.subjectId] || (bySubject[p.subjectId] = { total: 0, due: 0, mastered: 0, unseen: 0 });
-      ['total', 'due', 'mastered', 'unseen'].forEach(k => { row[k] += s[k]; });
+      const kanji = items.filter(it => (it.tags || []).includes('Kanji'));
+      const decks = kanji.length ? [['#vocab', 'Từ vựng', items.filter(it => !(it.tags || []).includes('Kanji'))], ['Kanji', 'Kanji', kanji]] : [['', '', items]];
+      decks.forEach(([deck, label, list]) => {
+        const s = window.SRS.stats(list, srs, today);
+        const key = p.subjectId + '|' + deck;
+        const row = bySubject[key] || (bySubject[key] = { id: p.subjectId, deck, label, total: 0, due: 0, mastered: 0, unseen: 0 });
+        ['total', 'due', 'mastered', 'unseen'].forEach(k => { row[k] += s[k]; });
+      });
     });
-    $('review-list').innerHTML = Object.keys(bySubject).map(id => {
-      const r = bySubject[id];
+    $('review-list').innerHTML = Object.keys(bySubject).map(key => {
+      const r = bySubject[key];
+      const id = r.id;
       const sub = subjectOf(id) || { name: id, color: 'var(--accent)' };
       const pct = r.total ? Math.round(r.mastered / r.total * 100) : 0;
       const status = r.due ? '<em class="exam soon">' + r.due + ' thẻ đến hạn</em>' : (r.unseen === r.total ? '<em class="exam">chưa bắt đầu</em>' : '<em class="exam">xong hôm nay</em>');
       return '<div class="stat" style="--c:' + esc(sub.color) + '">' +
-        '<div class="stat-head"><strong>' + esc(sub.name) + '</strong>' + status +
+        '<div class="stat-head"><strong>' + esc(sub.name) + (r.label ? ' · ' + esc(r.label) : '') + '</strong>' + status +
         '<span>' + r.mastered + '/' + r.total + ' đã thuộc</span>' +
-        '<button type="button" class="practice-btn" data-practice="' + esc(id) + '" data-tag="">Ôn</button></div>' +
+        '<button type="button" class="practice-btn" data-practice="' + esc(id) + '" data-tag="' + esc(r.deck) + '">Ôn</button></div>' +
         '<div class="progress"><span style="width:' + pct + '%"></span></div></div>';
     }).join('');
   }
@@ -677,7 +697,8 @@
       '<label class="field"><span>Học bài FE (2 ngày trước thi, phút)</span><input type="number" name="feStudyMin" min="30" max="240" step="15" value="' + (s.examPrep && s.examPrep.feStudyMin || 120) + '"></label>' +
       '</div></section>' +
       '<section><h3>Ngày đi học</h3>' +
-      '<label class="field"><span>Bắt đầu lịch từ ngày</span><input type="date" name="startDate" value="' + esc(s.startDate) + '"></label>' +
+      '<div class="two"><label class="field"><span>Bắt đầu lịch từ ngày</span><input type="date" name="startDate" value="' + esc(s.startDate) + '"></label>' +
+      '<label class="field"><span>Học xong giáo án đến hết ngày (trống = đến ngày thi)</span><input type="date" name="studyUntil" value="' + esc(s.studyUntil || '') + '"></label></div>' +
       '<div class="field"><span>Ngày đi học ở trường (ngày không tick là ngày nghỉ)</span><div class="chips">' + days + '</div></div>' +
       '<div class="two">' + time('schoolStart', 'Vào học', s.schoolStart) + time('schoolEnd', 'Tan học', s.schoolEnd) + '</div>' +
       '<div class="two">' + time('eveningStart', 'Tự học tối từ', s.eveningStart) + time('eveningEnd', 'Đến (áp dụng cho tối ôn thi, hoặc khi tắt kéo dài)', s.eveningEnd) + '</div>' +
@@ -707,6 +728,7 @@
     const fd = new FormData(form);
     const next = JSON.parse(JSON.stringify(settings));
     next.startDate = fd.get('startDate') || next.startDate;
+    next.studyUntil = fd.get('studyUntil') || '';
     next.schoolDays = fd.getAll('day').map(Number);
     ['schoolStart', 'schoolEnd', 'eveningStart', 'eveningEnd'].forEach(k => {
       const v = fd.get(k);
@@ -908,7 +930,7 @@
 
     $('review-list').addEventListener('click', e => {
       const btn = e.target.closest('[data-practice]');
-      if (btn && bridge) bridge.openPractice(btn.dataset.practice, '');
+      if (btn && bridge) bridge.openPractice(btn.dataset.practice, btn.dataset.tag || '');
     });
     // The practice window shares this storage: refresh stats the moment a card is answered there.
     window.SFStorage.onChange(key => {
@@ -1009,7 +1031,7 @@
       if (c.type !== 'pe') {
         const sub = settings.subjects.find(s => s.id === c.subjectId);
         const start = S.parseDate(settings.startDate) || S.midnight(new Date());
-        const end = (sub && sub.exam) || c.examDate || S.dateKey(S.addDays(start, 28));
+        const end = window.LessonPlan.endKey((sub && sub.exam) || c.examDate || S.dateKey(S.addDays(start, 28)), settings.studyUntil);
         dates = window.StudyFlowApp.sessionDates(c.subjectId, S.dateKey(start), end);
       }
       const plan = window.LessonPlan.build({ curriculum: c, cards, dates, lightDays: (settings.exams || []).map(e => e.date) });

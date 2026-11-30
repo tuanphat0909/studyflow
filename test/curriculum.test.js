@@ -92,3 +92,17 @@ test('no day carries much more than the average load (lesson days follow lesson 
   const avg = loads.reduce((a, b) => a + b, 0) / loads.length;
   assert.ok(Math.max(...loads) <= avg * 1.5, 'loads: ' + loads.join(','));
 });
+
+test('section minutes add up to the real session length, with 15 minutes kept for the test', () => {
+  const sections = [{ key: 'a', weight: 45 }, { key: 'b', weight: 45 }, { key: 'test', weight: 15, fixed: true }];
+  const out = C.budget(sections, 80);
+  assert.equal(out.reduce((a, s) => a + s.minutes, 0), 80);
+  assert.equal(out.find(s => s.key === 'test').minutes, 15);
+  assert.deepEqual(out.filter(s => s.key !== 'test').map(s => s.minutes).sort(), [32, 33]);
+});
+
+test('short sessions shrink the test but never below 5 minutes', () => {
+  const out = C.budget([{ key: 'a', weight: 20 }, { key: 'test', weight: 15, fixed: true }], 20);
+  assert.equal(out.reduce((a, s) => a + s.minutes, 0), 20);
+  assert.ok(out.find(s => s.key === 'test').minutes >= 5);
+});

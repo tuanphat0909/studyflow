@@ -135,5 +135,25 @@
     return bits.join(' · ');
   }
 
-  return { planDays, dayLabel, spread };
+  /*
+   * Fit section minutes to the real session length. Fixed sections (the end test) keep their
+   * minutes when there is room (at most a quarter of the session, never under 5); the rest is
+   * split by weight, rounded so the total is exact.
+   */
+  function budget(sections, total) {
+    const fixed = sections.filter(s => s.fixed);
+    const free = sections.filter(s => !s.fixed);
+    const fixedMin = fixed.map(s => Math.max(5, Math.min(s.weight, Math.floor(total / 4))));
+    let left = Math.max(0, total - fixedMin.reduce((a, b) => a + b, 0));
+    const weights = free.reduce((a, s) => a + s.weight, 0) || 1;
+    const exact = free.map(s => s.weight / weights * left);
+    const mins = exact.map(Math.floor);
+    let rest = left - mins.reduce((a, b) => a + b, 0);
+    exact.map((x, i) => [x - Math.floor(x), i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (rest > 0) { mins[i]++; rest--; } });
+    let fi = 0;
+    let gi = 0;
+    return sections.map(s => Object.assign({}, s, { minutes: s.fixed ? fixedMin[fi++] : mins[gi++] }));
+  }
+
+  return { planDays, dayLabel, spread, budget };
 });

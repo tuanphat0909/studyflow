@@ -52,3 +52,37 @@
 .wordlist { margin-top: 14px; }
 .wordlist table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 8px; }
 .wordlist td { padding: 5px 8px; border-bottom: 1px solid var(--line); }
+.mode-chips { margin: 4px 0 14px; display: flex; flex-wrap: wrap; gap: 6px; }
+.mode-chips .chip button { font: inherit; font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 99px; cursor: pointer; border: 1px solid var(--line); background: transparent; color: var(--text); }
+.mode-chips .chip button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.vcell { display: flex; flex-direction: column; gap: 6px; align-items: center; padding: 14px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
+.vcell .w { font-size: 22px; }
+.vcell .m { font-size: 13px; color: var(--accent); text-align: center; }
+ruby rt { font-size: 0.45em; color: var(--muted); }
+.flash .front ruby rt { font-size: 0.35em; }
+.match { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.match > div { display: flex; flex-direction: column; gap: 8px; }
+.mcell, .tile { font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); cursor: pointer; text-align: left; }
+.mcell.on { border-color: var(--accent); }
+.mcell.right, .tile.on { border-color: #1f9b74; background: color-mix(in srgb, #1f9b74 16%, var(--surface)); }
+.mcell.wrong { border-color: #c2413a; background: color-mix(in srgb, #c2413a 16%, var(--surface)); }
+.mcell:disabled { opacity: .6; cursor: default; }
+.tiles, .built { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; min-height: 44px; align-items: center; }
+.built { border-bottom: 2px dashed var(--line); padding-bottom: 10px; }
+.tile { font-size: 17px; }
+.tile:disabled { opacity: .3; }
+.big-speak { font-size: 18px; padding: 12px 22px; }
+.type-answer { min-width: 280px; font-size: 20px; }
+.table-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.table-tools .answer { min-width: 240px; margin: 0; }
+.vtable { width: 100%; border-collapse: collapse; font-size: 14px; }
+.vtable th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.vtable td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.vtable td.jp { font-size: 18px; }
+
+/* Key terms (English ↔ Vietnamese) for subjects examined in English */
+.terms { border-collapse: collapse; margin: 6px 0 12px; font-size: 15px; width: 100%; }
+.terms th, .terms td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border, rgba(127,127,127,.25)); }
+.terms th { font-weight: 600; width: 45%; }
+.terms td { color: var(--muted, inherit); }

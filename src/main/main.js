@@ -236,7 +236,7 @@ function openLesson(subjectId, date) {
 }
 
 // An external study app (e.g. Hanaso) runs in its own window with no access to StudyFlow's bridge.
-function openExternal(subjectId) {
+function openExternal(subjectId, route) {
   const pack = listPacks(packsDir()).find(p => p.subjectId === subjectId && p.external);
   if (!pack) return false;
   const w = new BrowserWindow({
@@ -244,7 +244,9 @@ function openExternal(subjectId) {
     width: 1200, height: 860, title: pack.external.title, icon: path.join(ASSETS, 'icon.png'),
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
-  w.loadFile(pack.external.path);
+  // Optional in-app route of the external study app, e.g. #vocab-4 or #qa-5 (Hanasō's hash router).
+  const hash = /^#[a-z]+(?:-[0-9a-z-]+)?$/i.test(String(route || '')) ? String(route).slice(1) : '';
+  w.loadFile(pack.external.path, hash ? { hash } : undefined);
   w.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
   return true;
 }
@@ -289,7 +291,7 @@ function registerIpc() {
     return shell.openPath(packsDir());
   });
   ipcMain.on('practice:open', (_e, p) => { if (p && typeof p.subjectId === 'string') openPractice(p.subjectId, p.tag); });
-  ipcMain.handle('external:open', (_e, subjectId) => openExternal(String(subjectId)));
+  ipcMain.handle('external:open', (_e, subjectId, route) => openExternal(String(subjectId), route));
 
   // ----- materials -> units (offline) -----
   ipcMain.handle('materials:pick', async () => {
