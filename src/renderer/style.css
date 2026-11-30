@@ -49,6 +49,8 @@
 }
 
 * { box-sizing: border-box; }
+/* The hidden attribute always wins, even over components that set their own display. */
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 body {
   background: var(--bg);
@@ -426,8 +428,14 @@ h1 { font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
 h2 .emo { margin-right: 10px; }
 /* now card: big picture on the right */
 .now { padding-right: 130px; min-height: 120px; background: linear-gradient(120deg, color-mix(in srgb, var(--c) 10%, var(--surface)), var(--surface) 60%); }
-.now-art { position: absolute; right: 26px; top: 50%; transform: translateY(-50%); animation: bob 3.2s ease-in-out infinite; }
-@keyframes bob { 0%, 100% { transform: translateY(-50%); } 50% { transform: translateY(calc(-50% - 6px)); } }
+/* The picture floats on its own element (positioning and animation are separate, GPU-composited,
+   slow ease) so it glides instead of stepping. */
+.now-art { position: absolute; right: 26px; top: 50%; transform: translateY(-50%); width: 84px; height: 96px; }
+.now-art .emo.xl { display: block; will-change: transform; animation: float 4.5s cubic-bezier(.45, 0, .55, 1) infinite; }
+.now-art::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 0; height: 8px; border-radius: 50%; background: rgba(0, 0, 0, .12); filter: blur(3px); animation: float-shadow 4.5s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes float { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(0, -8px, 0); } }
+@keyframes float-shadow { 0%, 100% { transform: scaleX(1); opacity: 1; } 50% { transform: scaleX(.8); opacity: .6; } }
+.now:not(.has-art) { padding-right: 20px; }
 /* timeline: icon tile before each title */
 .row .body strong { display: flex; align-items: center; gap: 0; flex-wrap: wrap; }
 .row-emo { width: 30px; height: 30px; margin-right: 10px; padding: 4px; border-radius: 10px; background: color-mix(in srgb, var(--c) 14%, var(--surface)); box-sizing: border-box; }
@@ -448,4 +456,4 @@ h2 .emo { margin-right: 10px; }
 .practice-btn:hover { transform: translateY(-1px); }
 /* confetti canvas */
 .confetti { position: fixed; inset: 0; pointer-events: none; z-index: 1000; }
-@media (prefers-reduced-motion: reduce) { .now-art { animation: none; } .btn, .day-pill { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .now-art .emo.xl, .now-art::after { animation: none; } .btn, .day-pill { transition: none; } }

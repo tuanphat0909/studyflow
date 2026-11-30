@@ -275,6 +275,29 @@
     return (h ? h + ':' + two(m) : m) + ':' + two(s);
   }
 
+  /*
+   * The "now" card is refreshed every second for the countdown. Rewriting the whole card each
+   * second recreated the picture and restarted its floating animation (it jerked). So the picture
+   * lives in its own element that changes only when the activity changes, and the text part is
+   * rewritten only when its content actually differs.
+   */
+  function setNowCard(html, artName) {
+    const el = $('now');
+    let art = el.querySelector(':scope > .now-art');
+    let body = el.querySelector(':scope > .now-body');
+    if (!art || !body) {
+      el.innerHTML = '<div class="now-art"></div><div class="now-body"></div>';
+      art = el.querySelector(':scope > .now-art');
+      body = el.querySelector(':scope > .now-body');
+    }
+    if ((art.dataset.name || '') !== (artName || '')) {
+      art.dataset.name = artName || '';
+      art.innerHTML = artName ? window.UI.emo(artName, 'xl') : '';
+    }
+    el.classList.toggle('has-art', Boolean(artName));
+    if (body.dataset.html !== html) { body.dataset.html = html; body.innerHTML = html; }
+  }
+
   function renderNow() {
     const now = new Date();
     const { current, next } = findNowNext(now);
@@ -282,10 +305,10 @@
     const start = S.parseDate(settings.startDate);
     if (start && now < start && !current) {
       el.style.setProperty('--c', 'var(--accent)');
-      el.innerHTML = '<p class="eyebrow">Sắp bắt đầu</p><h2 class="now-title">Lịch chạy từ ' +
+      setNowCard('<p class="eyebrow">Sắp bắt đầu</p><h2 class="now-title">Lịch chạy từ ' +
         esc(start.toLocaleDateString('vi-VN')) + '</h2>' +
         (next ? '<p class="next">Đầu tiên · <strong>' + esc(blockTitle(next.b)) + '</strong> lúc ' + S.fmt(next.b.start) +
-          ' · còn ' + countdown(next.s - now) + '</p>' : '');
+          ' · còn ' + countdown(next.s - now) + '</p>' : ''), 'sunrise');
       return;
     }
     if (current) {
@@ -293,8 +316,7 @@
       const left = current.e - now;
       const pct = Math.min(100, Math.max(0, (1 - left / total) * 100));
       el.style.setProperty('--c', blockColor(current.b));
-      el.innerHTML =
-        '<div class="now-art">' + blockEmoji(current.b, 'xl') + '</div>' +
+      setNowCard(
         '<p class="eyebrow">Đang diễn ra</p>' +
         '<div class="now-row"><h2 class="now-title">' + esc(blockTitle(current.b)) + '</h2>' +
         '<span class="countdown">' + countdown(left) + '</span></div>' +
@@ -303,14 +325,14 @@
         '<div class="progress"><span style="width:' + pct.toFixed(1) + '%"></span></div>' +
         (next ? '<p class="next">Tiếp theo · <strong>' + esc(blockTitle(next.b)) + '</strong> lúc ' + S.fmt(next.b.start) + '</p>' : '') +
         (current.b.type === 'review' ? '<p class="next"><button type="button" class="btn small" data-week-review>Mở tổng kết tuần</button></p>' : '') +
-        quickTickHtml(now);
+        quickTickHtml(now), window.UI.blockIcon(current.b, (subjectOf(current.b.subjectId) || {}).name));
     } else {
       el.style.setProperty('--c', 'var(--muted)');
-      el.innerHTML = '<p class="eyebrow">Thời gian tự do</p>' +
+      setNowCard('<p class="eyebrow">Thời gian tự do</p>' +
         (next ? '<div class="now-row"><h2 class="now-title">' + esc(blockTitle(next.b)) + '</h2><span class="countdown">' +
           countdown(next.s - now) + '</span></div><p class="muted">Bắt đầu lúc ' + S.fmt(next.b.start) + '</p>'
           : '<h2 class="now-title">Không có lịch</h2>') +
-        quickTickHtml(now);
+        quickTickHtml(now), 'sparkles');
     }
   }
 
