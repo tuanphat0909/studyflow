@@ -20,7 +20,9 @@
 
   function checkText(input, accepted) {
     const v = normalize(input);
-    return v.length > 0 && accepted.some(a => normalize(a) === v);
+    // An empty accepted answer means "nothing goes here" (ふるい ＿ おてら): leaving it empty is right.
+    if (!v.length) return accepted.some(a => normalize(a) === '');
+    return accepted.some(a => normalize(a) === v);
   }
 
   function parseNumber(input) {
@@ -49,7 +51,7 @@
     const blanks = [];
     let rest = String(q);
     let m;
-    while ((m = rest.match(/\{([^}]+)\}/))) {
+    while ((m = rest.match(/\{([^}]*)\}/))) {
       parts.push(rest.slice(0, m.index));
       blanks.push(m[1].split('|'));
       rest = rest.slice(m.index + m[0].length);
