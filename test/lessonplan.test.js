@@ -38,3 +38,11 @@ test('labels read like a teacher\'s plan', () => {
   const plan = LP.build({ curriculum, cards, dates: dates('2026-11-30T12:00:00Z', 16), lightDays: [] });
   assert.match(LP.label(plan['2026-11-30'], id => ({ g1: 'N1はN2です' }[id] || id)), /từ mới.*N1はN2です/);
 });
+
+test('endKey: studyUntil ends the plan after that day, never later than the exam', () => {
+
+  assert.equal(LP.endKey('2026-12-22', '2026-12-20'), '2026-12-21');
+  assert.equal(LP.endKey('2026-12-22', ''), '2026-12-22');
+  assert.equal(LP.endKey('2026-12-15', '2026-12-20'), '2026-12-15');
+  assert.equal(LP.endKey('2027-01-10', '2026-12-31'), '2027-01-01');
+});

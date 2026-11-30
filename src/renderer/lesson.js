@@ -14,6 +14,7 @@
   const LP = window.LessonPlan;
   const K = window.Check;
   const SRS = window.SRS;
+  const Dr = window.Drills;
   const store = window.SFStorage;
   const bridge = window.studyflow || null;
   const $ = id => document.getElementById(id);
@@ -29,6 +30,7 @@
   let curriculum = null;
   let cards = [];
   let plan = {};
+  const sessionMinutes = {}; // date -> minutes this subject really has that day (from the calendar)
   let view = { section: null };
   let timer = null;
 
@@ -60,14 +62,18 @@
   function sessionDates() {
     const sub = settings.subjects.find(s => s.id === subjectId);
     const start = S.parseDate(settings.startDate) || S.midnight(new Date());
-    const examKey = (sub && sub.exam) || curriculum.examDate || S.dateKey(S.addDays(start, 28));
+    const examKey = LP.endKey((sub && sub.exam) || curriculum.examDate || S.dateKey(S.addDays(start, 28)), settings.studyUntil);
     const out = [];
     const weeks = new Map();
     for (let d = start; S.dateKey(d) < examKey; d = S.addDays(d, 1)) {
       const wk = S.dateKey(S.startOfWeek(d));
       if (!weeks.has(wk)) weeks.set(wk, S.buildWeek(d, settings));
       const day = weeks.get(wk).find(x => x.key === S.dateKey(d));
-      if (day && day.blocks.some(b => b.type === 'study' && b.subjectId === subjectId)) out.push(day.key);
+      const mine = day ? day.blocks.filter(b => b.type === 'study' && b.subjectId === subjectId) : [];
+      if (mine.length) {
+        out.push(day.key);
+        sessionMinutes[day.key] = mine.reduce((a, b) => a + b.end - b.start, 0);
+      }
     }
     return out;
   }
@@ -106,8 +112,10 @@
       else if (p.kind === 'eve') out.push({ key, part: p, icon: '☾', name: 'Trước ngày thi', detail: 'chỉ đọc lỗi hay sai', minutes: 30 });
       else if (p.kind === 'pe') out.push({ key, part: p, icon: '</>', name: 'Giáo án đề PE', detail: titleOf(p.ref), minutes: 60 });
     });
-    if (day.phase === 'learn') out.push({ key: 'test', part: { kind: 'test' }, icon: '✓', name: 'Kiểm tra cuối buổi', detail: 'bấm giờ 15 phút', minutes: 15 });
-    return out;
+    if (day.phase === 'learn') out.push({ key: 'test', part: { kind: 'test' }, icon: '✓', name: 'Kiểm tra cuối buổi', detail: 'bấm giờ', minutes: 15, fixed: true });
+    // The minutes above are relative weights; fit them to the real length of today's session.
+    const total = sessionMinutes[date] || out.reduce((a, s) => a + s.minutes, 0);
+    return window.Curriculum.budget(out.map(s => Object.assign({}, s, { weight: s.minutes })), total);
   }
 
   function renderOverview(day) {
@@ -115,7 +123,7 @@
     const sections = sectionsOf(day);
     const total = sections.reduce((a, s) => a + s.minutes, 0);
     $('lesson-main').innerHTML =
-      '<section class="card"><div class="card-head"><h2>Hôm nay học gì</h2><span class="muted small">khoảng ' + total + ' phút</span></div>' +
+      '<section class="card"><div class="card-head"><h2>Hôm nay học gì</h2><span class="muted small">' + total + ' phút, đúng bằng buổi học trong lịch</span></div>' +
       '<p class="muted small">Làm lần lượt từ trên xuống. Xong phần nào app đánh dấu phần đó.</p>' +
       '<ol class="section-list">' + sections.map(s =>
         '<li><button type="button" class="section-btn' + (p.done[s.key] ? ' done' : '') + '" data-section="' + s.key + '">' +
@@ -126,36 +134,195 @@
       '</section>';
   }
 
-  // ---------- vocabulary ----------
-  function renderVocab(part, key) {
-    const list = part.cardIds.map(cardById).filter(Boolean);
-    let i = 0;
-    let flipped = false;
-    const draw = () => {
-      const c = list[i];
-      $('lesson-main').innerHTML = back() +
-        '<section class="card"><div class="card-head"><h2>' + (part.kind === 'kanji' ? 'Kanji' : 'Từ vựng') + ' · ' + list.length + ' từ</h2>' +
-        '<span class="muted small">Từ ' + (i + 1) + '/' + list.length + '</span></div>' +
-        '<div class="progress"><span style="width:' + (i / list.length * 100) + '%"></span></div>' +
-        '<div class="flash"><div class="front' + (c.front.length > 12 ? ' long' : '') + '">' + esc(c.front) + '</div>' +
-        (flipped ? (c.reading ? '<div class="reading">' + esc(c.reading) + '</div>' : '') + '<div class="back">' + esc(c.back) + '</div>' : '') +
-        '<button type="button" class="speak" data-speak="' + esc(c.front) + '">🔊 Nghe</button></div>' +
-        '<div class="actions">' + (flipped
-          ? '<button type="button" class="btn bad" data-v="again">Chưa nhớ</button><button type="button" class="btn" data-v="ok">Nhớ rồi</button>'
-          : '<button type="button" class="btn" data-v="flip">Xem nghĩa</button>') + '</div>' +
-        '<details class="wordlist"><summary>Xem cả danh sách ' + list.length + ' từ</summary><table>' +
-        list.map(w => '<tr><td>' + esc(w.front) + '</td><td class="muted">' + esc(w.reading) + '</td><td>' + esc(w.back) + '</td></tr>').join('') +
-        '</table></details></section>';
-    };
+  // ---------- vocabulary & kanji: the study modes of Hanasō, plus listening and matching ----------
+  const VOCAB_MODES = [['table', 'Bảng từ'], ['cards', 'Thẻ'], ['hide', 'Che nghĩa'], ['choose', 'Chọn nghĩa'], ['type', 'Nhìn nghĩa, gõ từ'], ['listen', 'Nghe chọn từ'], ['match', 'Ghép cặp']];
+  const KANJI_MODES = [['table', 'Bảng Kanji'], ['cards', 'Thẻ'], ['hide', 'Che cách đọc'], ['choose', 'Chọn cách đọc'], ['type', 'Gõ cách đọc'], ['meaning', 'Chọn nghĩa · Hán Việt']];
+  const prefs = () => store.load('sf.prefs', { furi: true });
+  function rubyHtml(card) {
+    if (prefs().furi === false) return esc(Dr.plainWord(card.front));
+    return Dr.ruby(card.front, card.reading).map(([t, r]) => (r ? '<ruby>' + esc(t) + '<rt>' + esc(r) + '</rt></ruby>' : esc(t))).join('');
+  }
+  function recordAnswer(card, ok) {
     const states = store.load('sf.srs', {});
-    handlers.v = act => {
-      if (act === 'flip') { flipped = true; speak(list[i].front); return draw(); }
-      states[list[i].id] = SRS.review(states[list[i].id], act === 'ok', todayKey());
-      store.save('sf.srs', states);
-      if (act === 'again') list.push(list[i]); // see it again before the section ends
+    states[card.id] = SRS.review(states[card.id], ok, todayKey());
+    store.save('sf.srs', states);
+    store.save('sf.activity', window.Stats.logReview(store.load('sf.activity', {}), todayKey()));
+  }
+  function lessonNumber(part) { const m = String(part.lesson || '').match(/\d+/); return m ? m[0] : ''; }
+
+  function renderVocab(part, key, startMode) {
+    const isKanji = part.kind === 'kanji';
+    const modes = isKanji ? KANJI_MODES : VOCAB_MODES;
+    const mode = startMode || 'cards';
+    const list = part.cardIds.map(cardById).filter(Boolean);
+    const pool = cards.filter(c => isKanji ? c.tags.includes('Kanji') : !c.tags.includes('Kanji'));
+    const head =
+      back() + '<section class="card"><div class="card-head"><h2>' + (isKanji ? 'Kanji' : 'Từ vựng') + ' · ' + list.length + (isKanji ? ' chữ' : ' từ') + '</h2>' +
+      '<div class="foot-group">' +
+      '<button type="button" class="btn ghost small" data-furi="1">ふ Furigana: ' + (prefs().furi === false ? 'tắt' : 'bật') + '</button></div></div>' +
+      '<div class="chips mode-chips">' + modes.map(([k, v]) => '<span class="chip"><button type="button" data-vmode="' + k + '" aria-pressed="' + (k === mode) + '">' + esc(v) + '</button></span>').join('') + '</div>' +
+      '<div id="vbody"></div></section>';
+    $('lesson-main').innerHTML = head;
+    handlers.vmode = m => renderVocab(part, key, m);
+    handlers.furi = () => { const p = prefs(); p.furi = p.furi === false; store.save('sf.prefs', p); renderVocab(part, key, mode); };
+    const finish = (right, total) => {
+      if (!progress().done[key]) markDone(key);
+      $('vbody').innerHTML = '<div class="summary"><div class="big">' + right + '/' + total + '</div><p>Xong lượt này. Thử thêm một chế độ khác để nhớ chắc hơn, rồi quay về danh sách phần học.</p></div>';
+    };
+    const body = $('vbody');
+
+    if (mode === 'table') {
+      // Look-up table for when a word slips: today's words, the whole lesson, or the whole course.
+      let scope = 'today';
+      let query = '';
+      const drawTable = () => {
+        const base = scope === 'today' ? list : scope === 'lesson' ? pool.filter(c => c.tags[0] === part.lesson) : pool;
+        const q = K.normalize(query);
+        const rows = base.filter(c => !q || [c.front, c.reading, c.back].some(x => K.normalize(x).includes(q)));
+        body.innerHTML = '<div class="table-tools"><div class="chips">' + [['today', 'Hôm nay (' + list.length + ')'], ['lesson', 'Cả ' + esc(part.lesson)], ['all', 'Toàn giáo trình']].map(([k, v]) =>
+          '<span class="chip"><button type="button" data-scope="' + k + '" aria-pressed="' + (k === scope) + '">' + v + '</button></span>').join('') + '</div>' +
+          '<input id="table-search" class="answer" placeholder="Tìm theo chữ, cách đọc hoặc nghĩa" value="' + esc(query) + '"></div>' +
+          '<p class="muted small">' + rows.length + (isKanji ? ' chữ' : ' từ') + '</p><table class="vtable"><thead><tr><th>' + (isKanji ? 'Kanji' : 'Từ') + '</th><th>Cách đọc</th><th>Nghĩa</th>' + (isKanji ? '<th>Hán Việt</th>' : '') + '<th></th></tr></thead><tbody>' +
+          rows.map(c => { const k = Dr.kanjiParts(c); return '<tr><td class="jp">' + rubyHtml(c) + '</td><td class="muted">' + esc(c.reading) + '</td><td>' + esc(isKanji ? k.meaning : c.back) + '</td>' + (isKanji ? '<td>' + esc(k.hanviet) + '</td>' : '') +
+            '<td><button type="button" class="speak" data-speak="' + esc(c.reading || c.front) + '">🔊</button></td></tr>'; }).join('') + '</tbody></table>';
+        const box = $('table-search');
+        box.addEventListener('input', () => { query = box.value; const pos = box.selectionStart; drawTable(); const nb = $('table-search'); nb.focus(); nb.setSelectionRange(pos, pos); });
+      };
+      handlers.scope = sc => { scope = sc; drawTable(); };
+      return drawTable();
+    }
+
+    if (mode === 'cards') {
+      let i = 0;
+      let flipped = false;
+      let right = 0;
+      const queue = list.slice();
+      const draw = () => {
+        const c = queue[i];
+        const k = Dr.kanjiParts(c);
+        body.innerHTML = '<div class="progress"><span style="width:' + (i / queue.length * 100) + '%"></span></div>' +
+          '<div class="flash"><div class="front' + (c.front.length > 12 ? ' long' : '') + '">' + (flipped ? rubyHtml(c) : esc(Dr.plainWord(c.front))) + '</div>' +
+          (flipped ? '<div class="back">' + esc(isKanji ? k.meaning : c.back) + '</div>' + (isKanji && k.hanviet ? '<div class="reading">' + esc(k.hanviet) + '</div>' : '') : '') +
+          '<button type="button" class="speak" data-speak="' + esc(c.reading || c.front) + '">🔊 Nghe</button></div>' +
+          '<div class="actions">' + (flipped
+            ? '<button type="button" class="btn bad" data-card="0">Chưa nhớ</button><button type="button" class="btn" data-card="1">Nhớ rồi</button>'
+            : '<button type="button" class="btn" data-card="flip">Lật thẻ</button>') + '</div>';
+      };
+      handlers.card = v => {
+        if (v === 'flip') { flipped = true; speak(queue[i].reading || queue[i].front); return draw(); }
+        const ok = v === '1';
+        recordAnswer(queue[i], ok);
+        if (ok) right++; else queue.push(queue[i]);
+        i++;
+        flipped = false;
+        if (i >= queue.length) return finish(right, list.length);
+        draw();
+      };
+      return draw();
+    }
+
+    if (mode === 'hide') {
+      // Grid like Hanasō: everything visible except the meaning (or reading); click a card to check yourself.
+      body.innerHTML = '<p class="muted small">Tự nhớ ' + (isKanji ? 'cách đọc' : 'nghĩa') + ' rồi bấm vào thẻ để kiểm tra.</p><div class="vgrid">' + list.map(c =>
+        '<button type="button" class="vcell" data-reveal="' + esc(c.id) + '"><span class="w">' + (isKanji ? esc(Dr.plainWord(c.front)) : rubyHtml(c)) + '</span>' +
+        '<span class="m" hidden>' + esc(isKanji ? (c.reading + ' · ' + c.back) : c.back) + '</span></button>').join('') + '</div>';
+      handlers.reveal = id => {
+        const cell = document.querySelector('[data-reveal="' + id + '"] .m');
+        if (cell) cell.hidden = false;
+        speak(cardById(id).reading || cardById(id).front);
+        if (!document.querySelector('.vcell .m[hidden]')) markDone(key);
+      };
+      return;
+    }
+
+    if (mode === 'match') {
+      const rounds = [];
+      for (let i = 0; i < list.length; i += 5) rounds.push(list.slice(i, i + 5));
+      let r = 0;
+      let wrongTries = 0;
+      const drawRound = () => {
+        const set = Dr.matchSet(rounds[r], 5);
+        let picked = null;
+        let left = set.left.length;
+        body.innerHTML = '<p class="muted small">Lượt ' + (r + 1) + '/' + rounds.length + ': bấm một từ rồi bấm nghĩa của nó.</p><div class="match">' +
+          '<div>' + set.left.map(x => '<button type="button" class="mcell" data-mleft="' + esc(x.id) + '">' + esc(x.text) + '</button>').join('') + '</div>' +
+          '<div>' + set.right.map(x => '<button type="button" class="mcell" data-mright="' + esc(x.id) + '">' + esc(x.text) + '</button>').join('') + '</div></div>';
+        handlers.mleft = (id, el) => { document.querySelectorAll('[data-mleft]').forEach(b => b.classList.remove('on')); el.classList.add('on'); picked = id; speak(cardById(id).reading || cardById(id).front); };
+        handlers.mright = (id, el) => {
+          if (!picked) return;
+          const l = document.querySelector('[data-mleft="' + picked + '"]');
+          if (picked === id) {
+            l.disabled = true; el.disabled = true; l.classList.add('right'); el.classList.add('right'); l.classList.remove('on');
+            recordAnswer(cardById(id), true);
+            picked = null;
+            if (--left === 0) { r++; if (r < rounds.length) setTimeout(drawRound, 400); else finish(list.length, list.length + wrongTries); }
+          } else {
+            wrongTries++;
+            el.classList.add('wrong');
+            setTimeout(() => el.classList.remove('wrong'), 500);
+            recordAnswer(cardById(picked), false);
+          }
+        };
+      };
+      return drawRound();
+    }
+
+    // Question modes: choose / type / listen / meaning (kanji).
+    const queue = Dr.shuffle(list);
+    let i = 0;
+    let right = 0;
+    let answered = false;
+    const draw = () => {
+      const c = queue[i];
+      const k = Dr.kanjiParts(c);
+      let prompt = '';
+      let control = '';
+      if (mode === 'type') {
+        prompt = isKanji ? esc(Dr.plainWord(c.front)) + '<div class="muted small">Gõ cách đọc bằng hiragana</div>'
+          : esc(c.back) + '<div class="muted small">Gõ từ tiếng Nhật (hiragana hoặc kanji đều được)</div>';
+        control = '<input class="answer type-answer" id="type-answer" autocomplete="off"' + (answered ? ' disabled' : '') + '>' +
+          (answered ? '' : '<button type="button" class="btn small" data-typecheck="1">Kiểm tra</button>');
+      } else {
+        const kind = mode === 'listen' ? 'word' : mode === 'choose' ? (isKanji ? 'reading' : 'meaning') : 'meaning';
+        const q = c._q || (c._q = Dr.choice(c, pool, kind));
+        prompt = mode === 'listen' ? '<button type="button" class="speak big-speak" data-speak="' + esc(c.reading || c.front) + '">🔊 Nghe lại</button><div class="muted small">Chọn từ bạn vừa nghe</div>'
+          : esc(Dr.plainWord(c.front)) + (isKanji && mode === 'meaning' ? '<div class="muted small">Chọn nghĩa</div>' : '');
+        const label = o => (mode === 'meaning' && isKanji ? o : o);
+        control = '<div class="options">' + q.options.map((o, n) =>
+          '<button type="button" data-opt="' + n + '" class="' + (answered && n === q.answer ? 'right' : answered && n === c._picked ? 'wrong' : '') + '"' + (answered ? ' disabled' : '') + '>' + esc(label(o)) + '</button>').join('') + '</div>';
+      }
+      const reveal = answered ? '<p class="' + (c._ok ? 'ok' : 'no') + '">' + (c._ok ? '✓ Đúng' : '✗ Đáp án') + ': ' + rubyHtml(c) + ' (' + esc(c.reading || '') + ') · ' + esc(isKanji ? k.meaning + (k.hanviet ? ' · ' + k.hanviet : '') : c.back) + '</p>' +
+        '<div class="actions"><button type="button" class="btn" data-qnext="1">Câu tiếp (Enter)</button></div>' : '';
+      body.innerHTML = '<div class="progress"><span style="width:' + (i / queue.length * 100) + '%"></span></div>' +
+        '<p class="muted small">Câu ' + (i + 1) + '/' + queue.length + ' · đúng ' + right + '</p>' +
+        '<div class="flash"><div class="front long">' + prompt + '</div></div>' + control + reveal;
+      if (mode === 'listen' && !answered) speak(c.reading || c.front);
+      const inp = $('type-answer');
+      if (inp && !answered) inp.focus();
+    };
+    const settle = ok => {
+      const c = queue[i];
+      c._ok = ok;
+      answered = true;
+      if (ok) right++;
+      recordAnswer(c, ok);
+      speak(c.reading || c.front);
+      draw();
+    };
+    if (mode === 'meaning' && isKanji) queue.forEach(c => { c._q = Dr.choice(Object.assign({}, c, { back: Dr.kanjiParts(c).meaning }), pool.map(x => Object.assign({}, x, { back: Dr.kanjiParts(x).meaning })), 'meaning'); });
+    handlers.opt = n => { if (answered) return; const c = queue[i]; c._picked = n; settle(n === c._q.answer); };
+    handlers.typecheck = () => {
+      if (answered) return;
+      const c = queue[i];
+      const val = ($('type-answer') || {}).value || '';
+      const accept = isKanji ? Dr.typeAccept({ front: c.reading, reading: '' }) : Dr.typeAccept(c);
+      settle(K.checkText(val, accept));
+    };
+    handlers.qnext = () => {
+      queue.forEach(c => { if (c === queue[i]) { delete c._ok; } });
       i++;
-      flipped = false;
-      if (i >= list.length) { markDone(key); toast('Xong phần từ vựng', 'Chuyển sang phần tiếp theo.'); return home(); }
+      answered = false;
+      if (i >= queue.length) { queue.forEach(c => { delete c._q; delete c._picked; }); return finish(right, queue.length); }
       draw();
     };
     draw();
@@ -171,8 +338,8 @@
       body = '<p class="ex-q">' + c.parts.map((t, b) => esc(t) + (b < c.blanks.length
         ? '<input class="blank" data-ex="' + idx + '" data-blank="' + b + '" ' + (done ? 'disabled ' : '') + 'value="' + esc((st.values || [])[b] || '') + '" autocomplete="off">' : '')).join('') + '</p>' +
         (ex.vi ? '<p class="muted small">' + esc(ex.vi) + '</p>' : '');
-    } else if (ex.type === 'choice') {
-      body = '<p class="ex-q">' + esc(ex.q) + '</p><div class="options">' + ex.options.map((o, k) =>
+    } else if (ex.type === 'choice' || ex.type === 'listen') {
+      body = '<p class="ex-q">' + (ex.type === 'listen' ? '<button type="button" class="speak" data-speak="' + esc(ex.audio) + '">🔊 Nghe</button> ' : '') + esc(ex.q) + '</p><div class="options">' + ex.options.map((o, k) =>
         '<button type="button" data-ex="' + idx + '" data-choice="' + k + '" class="' +
         (done && k === ex.answer ? 'right' : done && k === st.picked ? 'wrong' : '') + '"' + (done ? ' disabled' : '') + '>' + esc(o) + '</button>').join('') + '</div>';
     } else {
@@ -184,12 +351,12 @@
       if (ex.why) feedback += '<p class="muted small">' + esc(ex.why) + '</p>';
       if (!st.result && ex.steps) feedback += diagnoseHtml(ex, idx, st);
     }
-    const checkBtn = done || ex.type === 'choice' ? '' : '<button type="button" class="btn small" data-check="' + idx + '">Kiểm tra</button>';
+    const checkBtn = done || ex.type === 'choice' || ex.type === 'listen' ? '' : '<button type="button" class="btn small" data-check="' + idx + '">Kiểm tra</button>';
     return '<div class="exercise">' + body + checkBtn + feedback + '</div>';
   }
   function answerText(ex) {
     if (ex.type === 'cloze') return K.parseCloze(ex.q).blanks.map(b => b[0]).join(' / ');
-    if (ex.type === 'choice') return ex.options[ex.answer];
+    if (ex.type === 'choice' || ex.type === 'listen') return ex.options[ex.answer];
     if (ex.type === 'number') return ex.display || String(ex.value);
     return (ex.accept || [])[0] || '';
   }
@@ -249,20 +416,100 @@
     return states;
   }
 
-  // ---------- grammar ----------
-  function renderGrammar(part, key) {
+  // ---------- grammar: learn, reorder sentences, pick the right sentence, listen & repeat ----------
+  const GRAMMAR_MODES = [['learn', 'Học + bài tập'], ['reorder', 'Sắp xếp câu'], ['pick', 'Chọn câu đúng nghĩa'], ['shadow', 'Nghe & nhắc lại']];
+
+  function renderGrammar(part, key, startMode) {
     const g = itemById(part.ref);
+    const mode = startMode || 'learn';
+    const examples = (g.examples || []).filter(e => e && e[0]);
+    // Sentences from the other grammar points of the same lesson: distractors for "pick".
+    const sameLesson = curriculum.items.filter(i => i.kind === 'grammar' && i.lesson === g.lesson && i.id !== g.id).flatMap(i => i.examples || []);
     $('lesson-main').innerHTML = back() +
-      '<section class="card"><div class="card-head"><h2>' + esc(g.title) + '</h2><span class="muted small">' + esc(g.lesson || '') + '</span></div>' +
-      '<div class="form-box">' + (g.form || []).map(f => '<div>' + esc(f) + '</div>').join('') + '</div>' +
-      (g.explain ? '<p>' + esc(g.explain) + '</p>' : '') +
-      '<h3>Câu ví dụ</h3><ul class="examples">' + (g.examples || []).map(e =>
-        '<li><button type="button" class="speak" data-speak="' + esc(e[0]) + '">🔊</button><span class="jp">' + esc(e[0]) + '</span><span class="muted">' + esc(e[1]) + '</span></li>').join('') + '</ul>' +
-      (g.note ? '<p class="note-box">⚠ ' + esc(g.note) + '</p>' : '') +
-      '<div class="card-head"><h3>Bài tập</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div></section>';
-    exerciseBlock(g.exercises || [], states => {
-      if (!progress().done[key]) { markDone(key); toast('Xong phần ngữ pháp', states.filter(s => s.result).length + '/' + states.length + ' câu đúng.'); }
-    });
+      '<section class="card"><div class="card-head"><h2>' + esc(g.title) + '</h2>' +
+      '<div class="foot-group"><span class="muted small">' + esc(g.lesson || '') + '</span></div></div>' +
+      '<div class="chips mode-chips">' + GRAMMAR_MODES.map(([k, v]) => '<span class="chip"><button type="button" data-gmode="' + k + '" aria-pressed="' + (k === mode) + '">' + esc(v) + '</button></span>').join('') + '</div>' +
+      '<div id="gbody"></div></section>';
+    handlers.gmode = m => renderGrammar(part, key, m);
+    const body = $('gbody');
+
+    if (mode === 'learn') {
+      body.innerHTML =
+        '<div class="form-box">' + (g.form || []).map(f => '<div>' + esc(f) + '</div>').join('') + '</div>' +
+        (g.explain ? '<p>' + esc(g.explain) + '</p>' : '') +
+        '<h3>Câu ví dụ</h3><ul class="examples">' + examples.map(e =>
+          '<li><button type="button" class="speak" data-speak="' + esc(e[0]) + '">🔊</button><span class="jp">' + esc(e[0]) + '</span><span class="muted">' + esc(e[1]) + '</span></li>').join('') + '</ul>' +
+        (g.note ? '<p class="note-box">⚠ ' + esc(g.note) + '</p>' : '') +
+        '<div class="card-head"><h3>Bài tập</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>';
+      // Authored exercises first, then many generated from the examples (cloze on the grammar,
+      // pick the sentence, listen, word in context), so one point is practised in many ways.
+      const lessonCards = cards.filter(c => c.tags[0] === g.lesson);
+      const generated = Dr.shuffle(Dr.fromExamples(g, lessonCards.length >= 4 ? lessonCards : cards, sameLesson));
+      exerciseBlock((g.exercises || []).concat(generated), states => {
+        if (!progress().done[key]) { markDone(key); toast('Xong phần ngữ pháp', states.filter(s => s.result).length + '/' + states.length + ' câu đúng. Thử thêm Sắp xếp câu để nhớ trật tự từ.'); }
+      });
+      return;
+    }
+
+    if (mode === 'reorder') {
+      const tasks = examples.map(e => ({ r: Dr.reorder(e[0]), vi: e[1] })).filter(t => t.r);
+      if (!tasks.length) { body.innerHTML = '<p class="muted">Câu ví dụ của mẫu này quá ngắn để sắp xếp. Thử chế độ khác.</p>'; return; }
+      let t = 0;
+      let built = [];
+      let right = 0;
+      const draw = (result) => {
+        const task = tasks[t];
+        const used = built.map(b => b.i);
+        body.innerHTML = '<p class="muted small">Câu ' + (t + 1) + '/' + tasks.length + ': bấm các từ theo đúng thứ tự để tạo câu nghĩa là:</p>' +
+          '<p class="ex-q">“' + esc(task.vi) + '”</p>' +
+          '<div class="built">' + (built.length ? built.map((b, n) => '<button type="button" class="tile on" data-unpick="' + n + '">' + esc(b.w) + '</button>').join('') : '<span class="muted small">(chưa chọn từ nào)</span>') + '</div>' +
+          '<div class="tiles">' + task.r.tokens.map((w, i) => '<button type="button" class="tile" data-pick="' + i + '"' + (used.includes(i) || result ? ' disabled' : '') + '>' + esc(w) + '</button>').join('') + '</div>' +
+          (result ? '<p class="' + (result === 'ok' ? 'ok' : 'no') + '">' + (result === 'ok' ? '✓ Đúng' : '✗ Câu đúng') + ': ' + esc(task.r.answer.join(' ')) + '</p><div class="actions"><button type="button" class="btn" data-rnext="1">Câu tiếp</button></div>'
+            : built.length === task.r.tokens.length ? '<div class="actions"><button type="button" class="btn" data-rcheck="1">Kiểm tra</button></div>' : '');
+      };
+      handlers.pick = i => { built.push({ i, w: tasks[t].r.tokens[i] }); draw(); };
+      handlers.unpick = n => { built.splice(n, 1); draw(); };
+      handlers.rcheck = () => {
+        const ok = Dr.checkReorder(built.map(b => b.w), tasks[t].r);
+        if (ok) right++;
+        speak(tasks[t].r.answer.join(''));
+        draw(ok ? 'ok' : 'no');
+      };
+      handlers.rnext = () => {
+        t++;
+        built = [];
+        if (t >= tasks.length) { body.innerHTML = '<div class="summary"><div class="big">' + right + '/' + tasks.length + '</div><p>Xong sắp xếp câu.</p></div>'; return; }
+        draw();
+      };
+      return draw();
+    }
+
+    if (mode === 'pick') {
+      const pool = examples.concat(sameLesson);
+      if (pool.length < 4) { body.innerHTML = '<p class="muted">Chưa đủ câu để làm trắc nghiệm.</p>'; return; }
+      const qs = Dr.shuffle(examples).map(e => {
+        const wrong = Dr.shuffle(pool.filter(x => x[0] !== e[0])).slice(0, 3).map(x => x[0]);
+        const options = Dr.shuffle([e[0], ...wrong]);
+        return { type: 'choice', q: '“' + e[1] + '” là câu nào?', options, answer: options.indexOf(e[0]) };
+      });
+      body.innerHTML = '<div class="card-head"><h3>Chọn câu tiếng Nhật đúng nghĩa</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>';
+      exerciseBlock(qs, () => {});
+      return;
+    }
+
+    // shadow: listen, say it aloud, then reveal and compare.
+    let n = 0;
+    const draw = shown => {
+      const e = examples[n];
+      body.innerHTML = '<p class="muted small">Câu ' + (n + 1) + '/' + examples.length + ': nghe, nói to theo, rồi mới bấm hiện chữ để so.</p>' +
+        '<div class="flash"><button type="button" class="speak big-speak" data-speak="' + esc(e[0]) + '">🔊 Nghe</button>' +
+        (shown ? '<div class="front long">' + esc(e[0]) + '</div><div class="reading">' + esc(e[1]) + '</div>' : '') + '</div>' +
+        '<div class="actions">' + (shown ? '<button type="button" class="btn" data-snext="1">Câu tiếp</button>' : '<button type="button" class="btn" data-sshow="1">Hiện chữ</button>') + '</div>';
+      if (!shown) speak(e[0]);
+    };
+    handlers.sshow = () => draw(true);
+    handlers.snext = () => { n++; if (n >= examples.length) { body.innerHTML = '<div class="summary"><p>Xong. Nói lại cả ' + examples.length + ' câu một lần nữa không nhìn chữ.</p></div>'; return; } draw(false); };
+    if (examples.length) draw(false); else body.innerHTML = '<p class="muted">Mẫu này chưa có câu ví dụ.</p>';
   }
 
   // ---------- problem type (math) ----------
@@ -270,25 +517,34 @@
     const topics = (refs || [part.ref]).map(itemById).filter(Boolean);
     const t = topics[0];
     const mixed = Boolean(refs);
+    // Authored exercises first, then freshly generated ones (new numbers every time).
+    const gen = (id, n) => (window.MathGen ? window.MathGen.generate(id, n) : []);
     const exercises = mixed
-      ? shuffle(topics.flatMap(x => shuffle(x.exercises || []).slice(0, 2))).slice(0, 8)
-      : (t.exercises || []);
+      ? shuffle(topics.flatMap(x => shuffle(x.exercises || []).slice(0, 2).concat(gen(x.id, 1)))).slice(0, 10)
+      : (t.exercises || []).concat(gen(t.id, 4));
     $('lesson-main').innerHTML = back() + '<section class="card">' +
       (mixed ? '<div class="card-head"><h2>Luyện tổng hợp</h2><span class="muted small">' + topics.length + ' dạng, trộn ngẫu nhiên</span></div>' +
         '<p class="muted small">Không có gợi ý dạng: tự nhận ra bài thuộc dạng nào, đó là kỹ năng đi thi.</p>'
         : '<div class="card-head"><h2>' + esc(t.title) + '</h2><span class="muted small">' + esc(t.lesson || '') + '</span></div>' +
-          '<h3>Lý thuyết cần nhớ</h3><div class="form-box">' + (t.theory || []).map(x => '<div>' + esc(x) + '</div>').join('') + '</div>' +
-          (t.tips && t.tips.length ? '<h3>Mẹo</h3><ul class="tips">' + t.tips.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
-          '<h3>Ví dụ giải mẫu</h3>' + (t.examples || []).map((e, k) =>
-            '<div class="worked"><p class="ex-q"><strong>Ví dụ ' + (k + 1) + '.</strong> ' + esc(e.q) + '</p><ol class="steps" data-worked="' + k + '">' +
+          (t.terms && t.terms.length ? '<h3>Key terms <span class="muted small">· Thuật ngữ</span></h3><table class="terms">' +
+            t.terms.map(([en, vi]) => '<tr><th>' + esc(en) + '</th><td>' + esc(vi) + '</td></tr>').join('') + '</table>' : '') +
+          '<h3>Theory <span class="muted small">· Lý thuyết</span></h3><div class="form-box">' + (t.theory || []).map(x => '<div>' + esc(x) + '</div>').join('') + '</div>' +
+          (t.tips && t.tips.length ? '<h3>Tips <span class="muted small">· Mẹo</span></h3><ul class="tips">' + t.tips.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
+          '<h3>Worked examples <span class="muted small">· Ví dụ giải mẫu</span></h3>' + (t.examples || []).map((e, k) =>
+            '<div class="worked"><p class="ex-q"><strong>Example ' + (k + 1) + '.</strong> ' + esc(e.q) + '</p><ol class="steps" data-worked="' + k + '">' +
             e.steps.map((s, n) => '<li' + (n > 0 ? ' hidden' : '') + '><span>' + esc(s.do) + '</span>' + (s.why ? '<span class="muted small"> · ' + esc(s.why) + '</span>' : '') + '</li>').join('') +
-            '</ol><button type="button" class="btn ghost small" data-next-step="' + k + '">Bước tiếp ›</button>' +
-            '<p class="answer-line" hidden>Đáp số: <strong>' + esc(e.answer) + '</strong></p></div>').join('')) +
-      '<div class="card-head"><h3>Tự làm</h3><span id="ex-progress" class="muted small"></span></div>' +
-      '<p class="muted small">Làm ra giấy rồi nhập đáp số. Sai thì app dò cùng bạn xem lệch ở bước nào.</p><div id="exercises"></div></section>';
+            '</ol><button type="button" class="btn ghost small" data-next-step="' + k + '">Next step ›</button>' +
+            '<p class="answer-line" hidden>Answer: <strong>' + esc(e.answer) + '</strong></p></div>').join('')) +
+      '<div class="card-head"><h3>Practice <span class="muted small">· Tự làm</span></h3><span id="ex-progress" class="muted small"></span></div>' +
+      '<p class="muted small">Làm ra giấy rồi nhập đáp số. Sai thì app dò cùng bạn xem lệch ở bước nào. Bài có số mới mỗi lần mở.</p><div id="exercises"></div>' +
+      (window.MathGen ? '<div class="foot-group"><button type="button" class="btn ghost small" data-act="more-problems">+ More problems (đề mới)</button></div>' : '') + '</section>';
     exerciseBlock(exercises, states => {
       if (!progress().done[key]) { markDone(key); toast('Xong phần bài tập', states.filter(s => s.result).length + '/' + states.length + ' bài đúng.'); }
     });
+    handlers.moreProblems = () => {
+      const more = shuffle(topics.flatMap(x => gen(x.id, mixed ? 1 : 4)));
+      exerciseBlock(more, states => toast('Xong lượt đề mới', states.filter(s => s.result).length + '/' + states.length + ' bài đúng.'));
+    };
   }
 
   // ---------- PE exam guide ----------
@@ -327,15 +583,14 @@
     const vocabQ = id => {
       const c = cardById(id);
       if (!c) return null;
-      const others = shuffle(cards.filter(x => x.id !== c.id && x.back !== c.back)).slice(0, 3);
-      const options = shuffle([c, ...others]);
-      return { type: 'choice', q: c.front + (c.reading ? ' (' + c.reading + ')' : '') + ' nghĩa là:', options: options.map(o => o.back), answer: options.indexOf(c), cardId: c.id };
+      const q = Dr.choice(c, cards, 'meaning');
+      return { type: 'choice', q: Dr.plainWord(c.front) + (c.reading ? ' (' + c.reading + ')' : '') + ' nghĩa là:', options: q.options, answer: q.answer, cardId: c.id };
     };
     const fromItem = (id, n) => { const it = itemById(id); return it ? shuffle(it.exercises || []).slice(0, n) : []; };
     day.parts.forEach(p => {
       if (p.cardIds) shuffle(p.cardIds).slice(0, 6).forEach(id => { const q = vocabQ(id); if (q) qs.push(q); });
       if (p.kind === 'grammar') qs.push(...fromItem(p.ref, 3));
-      if (p.kind === 'topic') qs.push(...fromItem(p.ref, 3));
+      if (p.kind === 'topic') qs.push(...fromItem(p.ref, 2), ...(window.MathGen ? window.MathGen.generate(p.ref, 1) : []));
     });
     (day.testFrom ? day.testFrom.previous : []).forEach(ref => {
       if (cardById(ref)) { const q = vocabQ(ref); if (q) qs.push(q); } else qs.push(...fromItem(ref, 1));
@@ -343,11 +598,11 @@
     return qs;
   }
 
-  function renderTest(day, key) {
+  function renderTest(day, key, minutes) {
     const list = testQuestions(day);
-    let left = 15 * 60;
+    let left = (minutes || 15) * 60;
     $('lesson-main').innerHTML = back() + '<section class="card">' +
-      '<div class="card-head"><h2>Kiểm tra cuối buổi</h2><span class="countdown" id="test-timer">15:00</span></div>' +
+      '<div class="card-head"><h2>Kiểm tra cuối buổi</h2><span class="countdown" id="test-timer">' + (minutes || 15) + ':00</span></div>' +
       '<p class="muted small">Câu hôm nay + vài câu ôn bài cũ. Câu sai sẽ vào Sổ lỗi sai để ôn lại.</p>' +
       '<div class="card-head"><h3>' + list.length + ' câu</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>' +
       '<div class="actions"><button type="button" class="btn" data-act="finish-test">Nộp bài</button></div></section>';
@@ -419,17 +674,34 @@
     else if (p.kind === 'topic') renderTopic(p, key);
     else if (p.kind === 'mixed') renderTopic(p, key, p.refs);
     else if (p.kind === 'pe') renderPe(p, key);
-    else if (p.kind === 'test') renderTest(day, key);
+    else if (p.kind === 'test') renderTest(day, key, s.minutes);
     else renderPhase(p, key, day);
     window.scrollTo(0, 0);
   }
 
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-section],[data-act],[data-go],[data-v],[data-check],[data-choice],[data-diag],[data-speak],[data-next-step],[data-open]');
+    const t = e.target.closest('[data-section],[data-act],[data-go],[data-check],[data-choice],[data-diag],[data-speak],[data-next-step],[data-open],[data-vmode],[data-furi],[data-card],[data-reveal],[data-mleft],[data-mright],[data-opt],[data-typecheck],[data-qnext],[data-gmode],[data-pick],[data-unpick],[data-rcheck],[data-rnext],[data-sshow],[data-snext],[data-scope]');
     if (!t) return;
     if (t.dataset.section) return openSection(t.dataset.section);
+    const d = t.dataset;
+    if (d.vmode) return handlers.vmode(d.vmode);
+    if (d.gmode) return handlers.gmode(d.gmode);
+    if (d.furi) return handlers.furi();
+    if (d.card) return handlers.card(d.card);
+    if (d.reveal) return handlers.reveal(d.reveal);
+    if (d.mleft) return handlers.mleft(d.mleft, t);
+    if (d.mright) return handlers.mright(d.mright, t);
+    if (d.opt !== undefined) return handlers.opt(Number(d.opt));
+    if (d.typecheck) return handlers.typecheck();
+    if (d.qnext) return handlers.qnext();
+    if (d.pick !== undefined) return handlers.pick(Number(d.pick));
+    if (d.unpick !== undefined) return handlers.unpick(Number(d.unpick));
+    if (d.rcheck) return handlers.rcheck();
+    if (d.rnext) return handlers.rnext();
+    if (d.sshow) return handlers.sshow();
+    if (d.snext) return handlers.snext();
+    if (d.scope) return handlers.scope(d.scope);
     if (t.dataset.go) { date = t.dataset.go; return home(); }
-    if (t.dataset.v) return handlers.v(t.dataset.v);
     if (t.dataset.check !== undefined) return handlers.check(Number(t.dataset.check));
     if (t.dataset.choice !== undefined) return handlers.choice(Number(t.dataset.ex), Number(t.dataset.choice));
     if (t.dataset.diag !== undefined) return handlers.diag(Number(t.dataset.diag), Number(t.dataset.step), t.dataset.same === '1');
@@ -446,12 +718,15 @@
     if (act === 'home') return home();
     if (act === 'practice' && bridge) return bridge.openPractice(subjectId, '');
     if (act === 'finish-test' && handlers.finishTest) return handlers.finishTest();
+    if (act === 'more-problems' && handlers.moreProblems) return handlers.moreProblems();
   });
   document.addEventListener('change', e => {
     if (e.target.dataset.checklist !== undefined && handlers.checklist) handlers.checklist(Number(e.target.dataset.checklist), e.target.checked);
   });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
+    if (e.target.id === 'type-answer') return handlers.typecheck();
+    if (!e.target.closest('input') && document.querySelector('[data-qnext]')) return handlers.qnext();
     const input = e.target.closest('input.blank, input.answer');
     if (input) handlers.check(Number(input.dataset.ex));
   });

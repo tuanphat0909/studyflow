@@ -51,6 +51,18 @@
     return { ...out, __warnings: plan.warnings };
   }
 
+  /*
+   * Exclusive end key of a subject's plan: the exam day, or the day after settings.studyUntil
+   * when the user wants the content finished earlier (the plan is squeezed to fit, nothing dropped).
+   */
+  function endKey(examKey, studyUntil) {
+    if (!studyUntil || !/^\d{4}-\d{2}-\d{2}$/.test(studyUntil)) return examKey;
+    const [y, m, d] = studyUntil.split('-').map(Number);
+    const next = new Date(y, m - 1, d + 1);
+    const key = next.getFullYear() + '-' + String(next.getMonth() + 1).padStart(2, '0') + '-' + String(next.getDate()).padStart(2, '0');
+    return examKey && examKey < key ? examKey : key;
+  }
+
   function label(day, titleOf) {
     if (!day) return '';
     const kind = day.parts[0] && day.parts[0].kind;
@@ -62,5 +74,5 @@
     return Curriculum.dayLabel(day, titleOf);
   }
 
-  return { build, label, resolveItems };
+  return { build, label, resolveItems, endKey };
 });

@@ -51,7 +51,9 @@
     items.forEach(it => { const t = it.tags[0]; if (t && !seen.includes(t)) seen.push(t); });
     return seen;
   }
-  const inTag = it => !tag || it.tags.includes(tag);
+  // '#vocab' = every card that is not Kanji: vocabulary and Kanji are reviewed as separate decks.
+  const inTag = it => !tag || (tag === '#vocab' ? !it.tags.includes('Kanji') : it.tags.includes(tag));
+  const tagName = t => (t === '#vocab' ? 'Từ vựng' : t || 'Tất cả');
   const cards = () => pack.cards.filter(inTag);
   const problems = () => (pack.problems || []).filter(inTag);
 
@@ -59,10 +61,11 @@
   function renderChrome() {
     $('pack-title').textContent = pack.title;
     const st = SRS.stats(cards(), states, today());
-    $('pack-sub').textContent = (tag || 'Tất cả') + ' · ' + st.total + ' thẻ · cần ôn hôm nay ' + st.due + ' · chưa học ' + st.unseen + ' · đã thuộc ' + st.mastered;
+    $('pack-sub').textContent = tagName(tag) + ' · ' + st.total + ' thẻ · cần ôn hôm nay ' + st.due + ' · chưa học ' + st.unseen + ' · đã thuộc ' + st.mastered;
     const all = tagsOf(pack.cards.concat(pack.problems || []));
-    $('tags').innerHTML = ['', ...all].map(t =>
-      '<span class="chip"><button type="button" data-tag="' + esc(t) + '" aria-pressed="' + (t === tag) + '">' + esc(t || 'Tất cả') + '</button></span>').join('');
+    const hasKanji = pack.cards.some(c => c.tags.includes('Kanji'));
+    $('tags').innerHTML = ['', ...(hasKanji ? ['#vocab', 'Kanji'] : []), ...all].map(t =>
+      '<span class="chip"><button type="button" data-tag="' + esc(t) + '" aria-pressed="' + (t === tag) + '">' + esc(tagName(t)) + '</button></span>').join('');
     const hasProblems = (pack.problems || []).length > 0;
     document.querySelector('[data-mode="problems"]').hidden = !hasProblems;
     if (!hasProblems && mode === 'problems') mode = 'cards';
