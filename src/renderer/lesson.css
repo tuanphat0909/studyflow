@@ -120,3 +120,8 @@ ruby rt { font-size: 0.45em; color: var(--muted); }
 .more-ex { margin: 14px 0 4px; }
 .more-ex summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .gate-line { margin: 16px 0 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* learn-until-known rounds */
+.round-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 10px; border-radius: 12px; background: var(--accent-soft); font-size: 14px; }
+.round-bar strong { color: var(--accent); }
+.summary .emo.xl { display: block; margin: 0 auto 6px; }
