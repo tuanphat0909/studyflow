@@ -72,24 +72,24 @@
     return alts.length ? new RegExp('(?:^|[\\s「『、。…・—])(?:お|ご)?(?:' + alts.join('|') + ')') : null;
   }
   /*
-   * Place every vocabulary card on a day so that
-   *   (a) it is learned no later than the first grammar point that uses it (its deadline), and
-   *   (b) the days stay evenly loaded (word = 1, kanji = 1, grammar point = GRAMMAR_WEIGHT).
-   * Earliest deadline first, each card onto the lightest day in [its lesson's first day, deadline]
-   * (ties → earliest day, so book order is kept as far as possible).
-   * spans: lesson -> { start, end } day indexes. Returns how many cards a grammar point needed early.
+   * Place every vocabulary card on a day:
+   *   (a) in BOOK ORDER (lesson → topic → word, as in the deck), filled day by day, so words of
+   *       one topic are learned together and in sequence;
+   *   (b) each day gets about the same total load (word = 1, kanji = 1, grammar = GRAMMAR_WEIGHT);
+   *   (c) a word a grammar point uses is learned no later than that grammar's day: if book order
+   *       would bring it later, it is pulled onto the grammar's day and marked (part.pulled).
+   * spans: lesson -> { start, end } day indexes. Returns how many cards were pulled early.
    */
   function balanceWords(days, items, cards, spans) {
     const byId = new Map(cards.map(c => [c.id, c]));
-    const grammarDays = []; // [{ day, text }]
+    const grammarDays = [];
     days.forEach((d, k) => d.parts.forEach(p => {
       if (p.kind !== 'grammar') return;
       const g = items.find(i => i.id === p.ref);
       if (g) grammarDays.push({ day: k, text: grammarText(g) });
     }));
-    const load = days.map(d => d.parts.reduce((s, p) => s + (p.kind === 'kanji' ? p.cardIds.length : p.kind === 'grammar' ? GRAMMAR_WEIGHT : 0), 0));
-    const queue = [];
-    let order = 0;
+    const other = days.map(d => d.parts.reduce((s, p) => s + (p.kind === 'kanji' ? p.cardIds.length : p.kind === 'grammar' ? GRAMMAR_WEIGHT : 0), 0));
+    const seq = [];
     days.forEach(d => d.parts.forEach(p => {
       if (p.kind !== 'vocab') return;
       const span = spans[p.lesson] || { start: 0, end: days.length - 1 };
@@ -97,30 +97,41 @@
         const card = byId.get(id);
         const re = card ? wordPattern(card) : null;
         const used = re ? grammarDays.filter(g => re.test(g.text)).map(g => g.day) : [];
-        const deadline = Math.min(span.end, ...used);
-        queue.push({ id, lesson: p.lesson, release: Math.min(span.start, deadline), deadline, early: deadline < span.end, order: order++ });
+        seq.push({ id, lesson: p.lesson, lessonEnd: span.end, need: used.length ? Math.min(...used) : Infinity, order: seq.length });
       });
     }));
     days.forEach(d => { d.parts = d.parts.filter(p => p.kind !== 'vocab'); });
-    queue.sort((a, b) => a.deadline - b.deadline || a.order - b.order);
-    const placed = days.map(() => []);
-    queue.forEach(w => {
-      let best = w.release;
-      for (let k = w.release; k <= w.deadline; k++) if (load[k] < load[best]) best = k;
-      placed[best].push(w);
-      load[best]++;
-    });
-    // ONE vocabulary section per day (words pulled from a later lesson join it), labelled with
-    // the lesson most of its words belong to.
-    placed.forEach((list, k) => {
+    const placedOn = new Map();
+    let next = 0; // next word in book order not placed yet
+    let pulled = 0;
+    days.forEach((day, k) => {
+      const list = [];
+      const take = w => { placedOn.set(w.id, k); list.push(w); };
+      // 1. In book order: at least the average share of the remaining load, and at least far enough
+      //    that every word of a lesson ending today is in.
+      const daysLeft = days.length - k;
+      const unplaced = seq.filter(w => !placedOn.has(w.id)).length;
+      const share = k === days.length - 1 ? Infinity : Math.max(0, Math.round((unplaced + other.slice(k).reduce((a, b) => a + b, 0)) / daysLeft - other[k]));
+      let mustReach = -1;
+      seq.forEach(w => { if (!placedOn.has(w.id) && w.lessonEnd <= k) mustReach = Math.max(mustReach, w.order); });
+      while (next < seq.length && (list.length < share || next <= mustReach)) {
+        const w = seq[next++];
+        if (!placedOn.has(w.id)) take(w);
+      }
+      while (next < seq.length && placedOn.has(seq[next].id)) next++;
+      // 2. Words today's grammar uses that book order has not reached yet: pulled forward, marked.
+      seq.forEach(w => { if (!placedOn.has(w.id) && w.need <= k) { take(Object.assign({ pulled: true }, w)); pulled++; } });
       if (!list.length) return;
-      list.sort((a, b) => a.order - b.order);
+      list.sort((a, b) => (a.pulled ? 1 : 0) - (b.pulled ? 1 : 0) || a.order - b.order);
       const count = {};
       list.forEach(w => { count[w.lesson] = (count[w.lesson] || 0) + 1; });
       const lesson = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
-      days[k].parts.push({ kind: 'vocab', lesson, cardIds: list.map(w => w.id) });
+      const part = { kind: 'vocab', lesson, cardIds: list.map(w => w.id) };
+      const early = list.filter(w => w.pulled).map(w => w.id);
+      if (early.length) part.pulled = early;
+      day.parts.push(part);
     });
-    return queue.filter(w => w.early).length;
+    return pulled;
   }
 
   function planLanguage(items, count, warnings, cards) {

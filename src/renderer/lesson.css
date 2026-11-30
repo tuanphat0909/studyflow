@@ -87,3 +87,8 @@ ruby rt { font-size: 0.45em; color: var(--muted); }
 .terms th, .terms td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border, rgba(127,127,127,.25)); }
 .terms th { font-weight: 600; width: 45%; }
 .terms td { color: var(--muted, inherit); }
+
+/* Vietnamese translation under an English line (MAE101) */
+.vi-line { display: block; margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.form-box > div + div { margin-top: 6px; }
+.tips li { margin-bottom: 6px; }

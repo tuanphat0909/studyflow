@@ -615,8 +615,11 @@
         : '<div class="card-head"><h2>' + esc(t.title) + '</h2><span class="muted small">' + esc(t.lesson || '') + '</span></div>' +
           (t.terms && t.terms.length ? '<h3>Key terms <span class="muted small">· Thuật ngữ</span></h3><table class="terms">' +
             t.terms.map(([en, vi]) => '<tr><th>' + esc(en) + '</th><td>' + esc(vi) + '</td></tr>').join('') + '</table>' : '') +
-          '<h3>Theory <span class="muted small">· Lý thuyết</span></h3><div class="form-box">' + (t.theory || []).map(x => '<div>' + esc(x) + '</div>').join('') + '</div>' +
-          (t.tips && t.tips.length ? '<h3>Tips <span class="muted small">· Mẹo</span></h3><ul class="tips">' + t.tips.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
+          // English first (the exam is in English), the Vietnamese translation small underneath.
+          '<h3>Theory <span class="muted small">· Lý thuyết</span></h3><div class="form-box">' + (t.theory || []).map((x, k) =>
+            '<div>' + esc(x) + ((t.theoryVi || [])[k] ? '<small class="vi-line">' + esc(t.theoryVi[k]) + '</small>' : '') + '</div>').join('') + '</div>' +
+          (t.tips && t.tips.length ? '<h3>Tips <span class="muted small">· Mẹo</span></h3><ul class="tips">' + t.tips.map((x, k) =>
+            '<li>' + esc(x) + ((t.tipsVi || [])[k] ? '<small class="vi-line">' + esc(t.tipsVi[k]) + '</small>' : '') + '</li>').join('') + '</ul>' : '') +
           '<h3>Worked examples <span class="muted small">· Ví dụ giải mẫu</span></h3>' + (t.examples || []).map((e, k) =>
             '<div class="worked"><p class="ex-q"><strong>Example ' + (k + 1) + '.</strong> ' + esc(e.q) + '</p><ol class="steps" data-worked="' + k + '">' +
             e.steps.map((s, n) => '<li' + (n > 0 ? ' hidden' : '') + '><span>' + esc(s.do) + '</span>' + (s.why ? '<span class="muted small"> · ' + esc(s.why) + '</span>' : '') + '</li>').join('') +

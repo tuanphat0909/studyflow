@@ -28,6 +28,10 @@
 
   function review(state, correct, today) {
     const prev = state || { box: 1, due: today, seen: 0, wrong: 0 };
+    // A correct answer only counts as a review when the card is due. Answering the same word
+    // right in five study modes on one day is not five days of remembering: without this, a
+    // word met for the first time today reached "mastered" (box 4–5) the same evening.
+    if (correct && state && prev.due > today) return Object.assign({}, prev, { seen: prev.seen + 1 });
     const box = correct ? Math.min(MAX_BOX, prev.box + 1) : 1;
     return {
       box,

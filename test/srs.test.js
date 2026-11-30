@@ -20,10 +20,11 @@ test('a wrong answer sends the card back to box 1, due today', () => {
 });
 
 test('the box never goes above the last one', () => {
-  let s;
-  for (let i = 0; i < 10; i++) s = SRS.review(s, true, TODAY);
+  // Review each time on the day the card becomes due.
+  let s = SRS.review(undefined, true, TODAY);
+  for (let i = 0; i < 10; i++) s = SRS.review(s, true, s.due);
   assert.equal(s.box, SRS.MAX_BOX);
-  assert.equal(s.due, '2026-12-14');
+  assert.ok(s.due > TODAY);
 });
 
 test('queue: due cards first (weakest first), then new cards up to the limit', () => {
@@ -63,4 +64,20 @@ test('mistakes: a card already mastered again sinks below the ones still weak', 
   const items = [{ id: 'x', tags: [] }, { id: 'y', tags: [] }];
   const states = { x: { box: 5, due: TODAY, seen: 9, wrong: 2 }, y: { box: 1, due: TODAY, seen: 3, wrong: 2 } };
   assert.deepEqual(SRS.mistakes(items, states).map(x => x.id), ['y', 'x']);
+});
+
+test('answering a card right several times on the same day promotes it only once', () => {
+  let st;
+  for (let i = 0; i < 5; i++) st = SRS.review(st, true, '2026-11-30');
+  assert.equal(st.box, 2);
+  assert.equal(st.due, '2026-12-01');
+  assert.equal(st.seen, 5);
+  st = SRS.review(st, true, '2026-12-01');
+  assert.equal(st.box, 3, 'the next day, when due, it moves up again');
+});
+
+test('a wrong answer still sends a not-yet-due card back to box 1', () => {
+  const st = SRS.review({ box: 4, due: '2026-12-07', seen: 3, wrong: 0 }, false, '2026-11-30');
+  assert.equal(st.box, 1);
+  assert.equal(st.due, '2026-11-30');
 });
