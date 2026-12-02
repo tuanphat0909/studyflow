@@ -93,7 +93,7 @@
 
   // ---------- block presentation ----------
   function blockTitle(b) {
-    if (b.title) return b.title;
+    if (b.title) return (b.catchUpFrom ? 'Học bù ' + ddmm(S.parseDate(b.catchUpFrom)) + ' · ' : '') + b.title;
     switch (b.type) {
       case 'exam': return b.label;
       case 'study': return (b.catchUpFrom ? 'Học bù ' + ddmm(S.parseDate(b.catchUpFrom)) + ' · ' : '') + ((subjectOf(b.subjectId) || {}).name || 'Tự học');
