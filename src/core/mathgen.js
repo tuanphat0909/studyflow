@@ -22,7 +22,13 @@
     const [n, m] = q / d < 0 ? [-p / d, -q / d] : [p / d, q / d];
     return m === 1 ? String(n) : n + '/' + m;
   };
-  const num = (q, value, display, steps, check) => ({ type: 'number', q, value, display: display || String(value), steps, check, generated: true });
+  // Random coefficients can be 1: write x² instead of 1x², − x instead of − 1x, sin(x), e^(x),
+  // and x instead of x^1. A 1 that is part of a number (21x, 0.1x) is kept.
+  const tidy = s => String(s)
+    .replace(/(^|[^\d.,])1(?=x|e\^|sin|cos|ln)/g, '$1')
+    .replace(/x\^1(?![\d.])/g, 'x');
+  const tidySteps = steps => (steps || []).map(st => Object.assign({}, st, st.do ? { do: tidy(st.do) } : {}, st.mistake ? { mistake: tidy(st.mistake) } : {}));
+  const num = (q, value, display, steps, check) => ({ type: 'number', q: tidy(q), value, display: display || String(value), steps: tidySteps(steps), check, generated: true });
   const integrate = (f, a, b, h) => { let s = 0; const step = h || 1e-4; for (let x = a; x < b; x += step) s += f(x + step / 2) * step; return s; };
   const deriv = (f, x) => (f(x + 1e-5) - f(x - 1e-5)) / 2e-5;
 
