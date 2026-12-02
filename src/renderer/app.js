@@ -93,10 +93,10 @@
 
   // ---------- block presentation ----------
   function blockTitle(b) {
-    if (b.title) return b.title;
+    if (b.title) return (b.catchUpFrom ? 'Học bù ' + ddmm(S.parseDate(b.catchUpFrom)) + ' · ' : '') + b.title;
     switch (b.type) {
       case 'exam': return b.label;
-      case 'study': return (subjectOf(b.subjectId) || {}).name || 'Tự học';
+      case 'study': return (b.catchUpFrom ? 'Học bù ' + ddmm(S.parseDate(b.catchUpFrom)) + ' · ' : '') + ((subjectOf(b.subjectId) || {}).name || 'Tự học');
       case 'break': return b.long ? 'Nghỉ dài' : 'Nghỉ ngắn';
       case 'school': return 'Học ở trường';
       case 'rest':
@@ -404,15 +404,18 @@
         ? '<label class="check" title="Đánh dấu đã học xong"><input type="checkbox" data-id="' + esc(b.id) + '"' + (done[b.id] ? ' checked' : '') + '><span></span></label>'
         : '';
       // A session with a lesson plan opens that day's lesson. No free practice: study follows the plan.
-      const hasLesson = b.type === 'study' && lessonPlans[b.subjectId] && lessonPlans[b.subjectId].plan[day.key];
+      // A catch-up session (học bù) opens the lesson of the day it was moved from.
+      const lessonDate = b.catchUpFrom || day.key;
+      const hasLesson = b.type === 'study' && !b.movedTo && lessonPlans[b.subjectId] && lessonPlans[b.subjectId].plan[lessonDate];
       const practice = hasLesson
-        ? '<button type="button" class="practice-btn" data-lesson="' + esc(b.subjectId) + '" data-date="' + esc(day.key) + '">Vào học</button>'
+        ? '<button type="button" class="practice-btn" data-lesson="' + esc(b.subjectId) + '" data-date="' + esc(lessonDate) + '">Vào học</button>'
         : '';
+      const movedNote = b.movedTo ? 'Đã dời sang tối ' + ddmm(S.parseDate(b.movedTo)) + ' · ' : '';
       return '<li class="' + cls.join(' ') + '" style="--c:' + blockColor(b) + '">' +
         '<time>' + S.fmt(b.start) + '<span>' + S.fmt(b.end) + '</span></time>' +
         '<i class="bar"></i>' +
         '<div class="body"><strong>' + blockEmoji(b, 'row-emo') + esc(blockTitle(b)) + practice + '</strong>' +
-        '<span>' + durationLabel(b.end - b.start) + (blockHint(b) ? ' · ' + esc(blockHint(b)) : '') + '</span></div>' +
+        '<span>' + esc(movedNote) + durationLabel(b.end - b.start) + (blockHint(b) ? ' · ' + esc(blockHint(b)) : '') + '</span></div>' +
         check + '</li>';
     }).join('');
   }
@@ -426,7 +429,7 @@
       let planned = 0;
       let finished = 0;
       days.forEach(d => d.blocks.forEach(b => {
-        if (!b.prep || !b.subjectId.startsWith('exam-' + ex.id + '-')) return;
+        if (b.movedTo || !b.prep || !b.subjectId.startsWith('exam-' + ex.id + '-')) return;
         planned += b.end - b.start;
         if (done[b.id]) finished += b.end - b.start;
       }));
@@ -456,7 +459,7 @@
       let planned = 0;
       let finished = 0;
       days.forEach(d => d.blocks.forEach(b => {
-        if (b.type !== 'study' || b.subjectId !== sub.id) return;
+        if (b.type !== 'study' || b.movedTo || b.subjectId !== sub.id) return;
         planned += b.end - b.start;
         if (done[b.id]) finished += b.end - b.start;
       }));
@@ -502,7 +505,7 @@
       if (date < start) continue;
       const day = dayOf(date);
       const bySubject = {};
-      day.blocks.filter(b => b.type === 'study' && !b.prep && b.subjectId).forEach(b => {
+      day.blocks.filter(b => b.type === 'study' && !b.prep && !b.movedTo && b.subjectId).forEach(b => {
         (bySubject[b.subjectId] = bySubject[b.subjectId] || []).push(b);
       });
       Object.keys(bySubject).forEach(subjectId => {

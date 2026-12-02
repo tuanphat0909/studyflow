@@ -286,3 +286,29 @@ test('a one-day override changes only that date (evening from 18:00 today, 19:00
   assert.equal(firstStudy('2026-11-30'), S.toMin('18:00'));
   assert.equal(firstStudy('2026-12-01'), S.toMin('19:00'));
 });
+
+test('catchUp: a missed day is studied first on the catch-up evening, then that day', () => {
+  const base = settings({ startDate: '2026-11-30' });
+  const plain = week(base);
+  const missed = plain.find(d => d.key === '2026-12-01');
+  const today = plain.find(d => d.key === '2026-12-02');
+  const s = settings({ startDate: '2026-11-30', dayOverrides: { '2026-12-02': { eveningStart: '18:00', catchUp: '2026-12-01' } } });
+  const days = week(s);
+  const d2 = days.find(d => d.key === '2026-12-02');
+  const d1 = days.find(d => d.key === '2026-12-01');
+  const studies = d2.blocks.filter(b => b.type === 'study');
+  const missedIds = missed.blocks.filter(b => b.type === 'study').map(b => b.id);
+  const ownIds = today.blocks.filter(b => b.type === 'study').map(b => b.id);
+  // same sessions, same order: the missed day's first, then the day's own
+  assert.deepEqual(studies.map(b => b.id), missedIds.concat(ownIds));
+  assert.equal(S.fmt(studies[0].start), '18:00');
+  assert.ok(studies.slice(0, missedIds.length).every(b => b.catchUpFrom === '2026-12-01'));
+  // nothing overlaps, sleep comes last
+  const sorted = d2.blocks.slice().sort((a, b) => a.start - b.start);
+  for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i].start >= sorted[i - 1].end, 'overlap at ' + S.fmt(sorted[i].start));
+  assert.equal(sorted[sorted.length - 1].type, 'sleep');
+  // the missed day keeps its sessions (its lesson plan stays) but says where they went
+  assert.ok(d1.blocks.filter(b => b.type === 'study').every(b => b.movedTo === '2026-12-02'));
+  // other days are untouched
+  assert.deepEqual(days.find(d => d.key === '2026-12-03').blocks.map(b => b.id), plain.find(d => d.key === '2026-12-03').blocks.map(b => b.id));
+});
