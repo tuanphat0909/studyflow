@@ -89,7 +89,41 @@
     })(start);
   }
 
-  window.UI = { emo, subjectIcon, blockIcon, applyTheme, toggleTheme, celebrate };
+  /*
+   * Short sound effects made with Web Audio (no sound files): right, wrong, a rock breaking, a win.
+   * Off when prefs.sound === false (toggle on the lesson map).
+   */
+  let audio = null;
+  function soundOn() { return prefs().sound !== false; }
+  function setSound(on) { const p = prefs(); p.sound = Boolean(on); if (window.SFStorage) window.SFStorage.save('sf.prefs', p); return p.sound; }
+  function tone(freq, dur, type, delay, vol) {
+    if (!soundOn()) return;
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      const t = audio.currentTime + (delay || 0);
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.type = type || 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(vol || 0.12, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(gain).connect(audio.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    } catch (e) { /* no audio device: stay silent */ }
+  }
+  const sfx = {
+    good: () => { tone(660, 0.12); tone(990, 0.18, 'sine', 0.08); },
+    combo: n => { tone(660 + Math.min(n, 10) * 40, 0.1, 'triangle'); tone(990 + Math.min(n, 10) * 40, 0.16, 'triangle', 0.07); },
+    bad: () => tone(180, 0.25, 'square', 0, 0.06),
+    pop: () => { tone(880, 0.06, 'triangle'); tone(1320, 0.08, 'sine', 0.03, 0.08); },
+    rock: () => tone(120, 0.2, 'sawtooth', 0, 0.07),
+    win: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.25, 'triangle', i * 0.12)),
+  };
+
+  window.UI = { emo, subjectIcon, blockIcon, applyTheme, toggleTheme, celebrate, sfx, soundOn, setSound };
   window.celebrate = celebrate;
   applyTheme();
 })();

@@ -168,25 +168,60 @@
     return window.Curriculum.budget(out.map(s => Object.assign({}, s, { weight: s.minutes })), total);
   }
 
+  /*
+   * The day as a path of stations (like a game map): done ✓ with its stars, the current one
+   * glows with "Chơi", later ones are locked 🔒 (a second click opens one early, so a section that
+   * cannot be finished never blocks the day). The last station is the summit (the test).
+   */
+  let unlockArmed = null;
+  function stationState(sections, p) {
+    const firstOpen = sections.findIndex(s => !p.done[s.key]);
+    return sections.map((s, i) => ({ s, done: Boolean(p.done[s.key]), cur: i === firstOpen, locked: firstOpen >= 0 && i > firstOpen }));
+  }
   function renderOverview(day) {
     const p = progress();
     const sections = sectionsOf(day);
     const total = sections.reduce((a, s) => a + s.minutes, 0);
+    const st = stationState(sections, p);
+    const doneN = st.filter(x => x.done).length;
+    const g = gameStats();
     $('lesson-main').innerHTML =
-      '<section class="card"><div class="card-head"><h2>Hôm nay học gì</h2><span class="muted small">' + total + ' phút, đúng bằng buổi học trong lịch</span></div>' +
-      '<p class="muted small">Làm lần lượt từ trên xuống. Xong phần nào app đánh dấu phần đó.</p>' +
-      '<ol class="section-list">' + sections.map(s =>
-        '<li><button type="button" class="section-btn' + (p.done[s.key] ? ' done' : '') + '" data-section="' + s.key + '">' +
-        '<span class="sec-icon">' + window.UI.emo(s.part && s.part.extra ? 'seedling' : s.icon) + '</span>' +
-        '<span class="sec-text"><strong>' + esc(s.name) + '</strong><span>' + esc(s.detail) + '</span></span>' +
-        '<span class="sec-meta">' + (p.done[s.key] ? '✓ xong' : '~' + s.minutes + ' phút') + '</span></button></li>').join('') +
-      '</ol>' + (p.test ? '<p class="small">Kiểm tra cuối buổi: <strong>' + p.test.score + '/' + p.test.total + '</strong></p>' : '') +
+      '<section class="card map-card">' +
+      '<div class="player"><div class="p-stats"><div><b>' + g.score + '</b><span>điểm</span></div><div><b>' + (g.obstacles || 0) + '</b><span>chướng ngại đã phá</span></div><div><b>' + (g.fixed || 0) + '</b><span>lỗi đã sửa</span></div></div>' +
+      '<button type="button" class="btn ghost small" data-act="sound">' + (window.UI.soundOn() ? '🔊 Âm thanh: bật' : '🔇 Âm thanh: tắt') + '</button></div>' +
+      '<div class="card-head"><h2>Hành trình hôm nay</h2><span class="muted small">' + total + ' phút, đúng bằng buổi học trong lịch</span></div>' +
+      '<div class="journey"><div class="play-bar"><span style="width:' + Math.round(doneN / sections.length * 100) + '%"></span></div><span class="muted small">Đã vượt ' + doneN + '/' + sections.length + ' chặng</span></div>' +
+      '<ol class="stations">' + st.map(({ s, done, cur, locked }, i) => {
+        const summit = s.key === 'test';
+        const stars = (p.stars || {})[s.key] || (done ? 3 : 0);
+        const right = locked ? '<span class="lock">🔒</span>' : cur ? '<span class="go">Chơi ›</span>' : done ? starHtml(Math.min(3, stars)) : '';
+        return '<li><button type="button" class="station' + (done ? ' done' : '') + (cur ? ' cur' : '') + (locked ? ' locked' : '') + (summit ? ' summit' : '') + '" data-section="' + s.key + '">' +
+          '<span class="st-no">' + (summit ? '頂' : done ? '✓' : i + 1) + '</span>' +
+          '<span class="sec-icon">' + window.UI.emo(summit ? 'trophy' : s.part && s.part.extra ? 'seedling' : s.icon) + '</span>' +
+          '<span class="sec-text"><strong>' + esc(summit ? 'Đỉnh núi · ' + s.name : s.name) + '</strong><span>' + esc(s.detail) + ' · ~' + s.minutes + ' phút</span></span>' +
+          '<span class="sec-meta">' + right + '</span></button></li>';
+      }).join('') + '</ol>' +
+      (p.test ? '<p class="small">Đỉnh núi lần trước: <strong>' + p.test.score + '/' + p.test.total + '</strong> câu đúng ngay lần đầu.</p>' : '') +
       '</section>';
+  }
+  // Locked station: the first click explains, a second click within 4 s opens it anyway.
+  function tryOpenSection(key) {
+    const day = plan[date];
+    const st = stationState(sectionsOf(day), progress()).find(x => x.s.key === key);
+    if (st && st.locked && unlockArmed !== key) {
+      unlockArmed = key;
+      setTimeout(() => { if (unlockArmed === key) unlockArmed = null; }, 4000);
+      toast('Chặng này đang khoá', 'Hoàn thành chặng trước để mở. Bấm lần nữa nếu muốn mở sớm.');
+      return;
+    }
+    unlockArmed = null;
+    openSection(key);
   }
 
   // ---------- vocabulary & kanji: the study modes of Hanasō, plus listening and matching ----------
-  const VOCAB_MODES = [['table', 'Bảng từ'], ['cards', 'Thẻ'], ['hide', 'Che nghĩa'], ['choose', 'Chọn nghĩa'], ['type', 'Nhìn nghĩa, gõ từ'], ['listen', 'Nghe chọn từ'], ['match', 'Ghép cặp']];
-  const KANJI_MODES = [['table', 'Bảng Kanji'], ['cards', 'Thẻ'], ['hide', 'Che cách đọc'], ['choose', 'Chọn cách đọc'], ['type', 'Gõ cách đọc'], ['meaning', 'Chọn nghĩa · Hán Việt']];
+  const GAME_MODES = [['balloon', '🎈 Bắn bóng'], ['mole', '🔨 Đập chuột'], ['rain', '🌧 Mưa chữ']];
+  const VOCAB_MODES = [['table', 'Bảng từ'], ['cards', 'Thẻ'], ['hide', 'Che nghĩa'], ['choose', 'Chọn nghĩa'], ['type', 'Nhìn nghĩa, gõ từ'], ['listen', 'Nghe chọn từ'], ['match', 'Ghép cặp']].concat(GAME_MODES);
+  const KANJI_MODES = [['table', 'Bảng Kanji'], ['cards', 'Thẻ'], ['hide', 'Che cách đọc'], ['choose', 'Chọn cách đọc'], ['type', 'Gõ cách đọc'], ['meaning', 'Chọn nghĩa · Hán Việt']].concat(GAME_MODES);
   const prefs = () => store.load('sf.prefs', { furi: true });
   function rubyHtml(card) {
     if (prefs().furi === false) return esc(Dr.plainWord(card.front));
@@ -204,6 +239,9 @@
     const isKanji = part.kind === 'kanji';
     const modes = isKanji ? KANJI_MODES : VOCAB_MODES;
     const mode = startMode || 'cards';
+    // Switching mode leaves any game (and its obstacle window) behind.
+    closeOverlay();
+    handlers.obstacleEnd = null;
     const list = part.cardIds.map(cardById).filter(Boolean);
     const pool = cards.filter(c => isKanji ? c.tags.includes('Kanji') : !c.tags.includes('Kanji'));
     const head =
@@ -233,6 +271,7 @@
     };
     const allKnown = () => {
       if (!progress().done[key]) markDone(key);
+      saveStars(key, 3);
       body.innerHTML = '<div class="summary">' + window.UI.emo('trophy', 'xl') + '<div class="big">' + list.length + '/' + list.length + '</div>' +
         '<p>Bạn đã thuộc hết' + unit + ' của phần này. Muốn ôn lại từ đầu thì bấm "Học tất cả", hoặc thử một chế độ khác.</p>' +
         '<div class="actions"><button type="button" class="btn" data-act="vocab-all">↺ Học tất cả</button></div></div>';
@@ -368,6 +407,8 @@
       return drawRound();
     }
 
+    if (GAME_MODES.some(([k]) => k === mode)) return playGame(mode, part, key, list, pool, isKanji, body);
+
     // Question modes: choose / type / listen / meaning (kanji).
     const kn = knownSet();
     let queue = Dr.shuffle(list.filter(c => !kn.has(c.id)));
@@ -455,6 +496,78 @@
     draw();
   }
 
+  /*
+   * Arcade games on the section's words (games.js). Vocabulary: the Vietnamese meaning is shown,
+   * hit the Japanese word (written as in exercises: kana unless it is a required kanji). Kanji: the
+   * meaning · Hán Việt is shown, hit the kanji. Rain: the Japanese falls, press its meaning.
+   * A missed word comes back 2–3 questions later; 5 misses pause the game to look at those words.
+   */
+  function playGame(mode, part, key, list, pool, isKanji, body) {
+    const jp = c => (isKanji ? Dr.plainWord(c.front) : inExercise(c));
+    const vi = c => (isKanji ? (Dr.kanjiParts(c).meaning + (Dr.kanjiParts(c).hanviet ? ' · ' + Dr.kanjiParts(c).hanviet : '')) : String(c.back || '').split(' · ')[0]);
+    const say = c => Dr.plainWord(c.reading || c.front).replace(/[（(][^）)]*[）)]/g, '');
+    const asJp = c => Object.assign({}, c, { front: jp(c) });
+    const jpPool = pool.map(asJp);
+    const goal = Math.max(10, Math.min(25, list.length + 5));
+    let order = [];
+    let due = [];
+    let asked = 0;
+    let errs = [];
+    let paused = false;
+    const nextCard = () => {
+      asked++;
+      const d = due.findIndex(x => x.at <= asked);
+      if (d >= 0) return due.splice(d, 1)[0].card;
+      if (!order.length) order = Dr.shuffle(list);
+      return order.shift();
+    };
+    const question = c => {
+      const q = Dr.choice(asJp(c), jpPool, 'word');
+      return { id: c.id, card: c, prompt: vi(c), right: jp(c), options: q.options, say: say(c) };
+    };
+    const gameKey = key + ':' + mode;
+    const best = () => ((progress().games || {})[gameKey]) || 0;
+    body.innerHTML = '<p class="muted small">Đạt ' + goal + ' câu đúng để qua màn. Kỷ lục: ' + best() + ' điểm.</p><div id="game-host" class="game-host"></div>';
+    const host = $('game-host');
+    let score = 0;
+    let combo = 0;
+    const onResult = (item, ok) => {
+      const c = item.card || cardById(item.id);
+      if (c) recordAnswer(c, ok);
+      if (ok) { combo++; score += 10 + Math.min(combo, 10); addGame({ score: 10 + Math.min(combo, 10) }); return; }
+      combo = 0;
+      if (c) { due.push({ card: c, at: asked + 2 + Math.floor(Math.random() * 2) }); if (!errs.includes(c)) errs.push(c); }
+      if (errs.length >= 5) {
+        paused = true;
+        const five = errs.splice(0, 5);
+        addGame({ obstacles: 1 });
+        window.UI.sfx.rock();
+        overlay('<div class="wall"></div><h2>Chướng ngại vật!</h2><p>Bạn đã sai 5 từ. Đọc to từng từ dưới đây, chúng sẽ quay lại ngay trong màn.</p>' +
+          '<ol class="ob-list">' + five.map(x => '<li><span class="jp">' + esc(jp(x)) + '</span><strong>' + esc(vi(x)) + '</strong></li>').join('') + '</ol>' +
+          '<div class="actions"><button type="button" class="btn" data-act="obstacle-end">Tôi nhớ rồi, chơi tiếp! (Enter)</button></div>');
+        five.forEach((x, k) => setTimeout(() => speak(say(x)), k * 1100));
+        handlers.obstacleEnd = () => { closeOverlay(); addGame({ fixed: five.length }); paused = false; handlers.obstacleEnd = null; };
+      }
+    };
+    const onEnd = r => {
+      const total = r.right + r.wrong;
+      const stars = starsFor(r.right, total);
+      const pr = progress();
+      pr.games = pr.games || {};
+      pr.games[gameKey] = Math.max(pr.games[gameKey] || 0, score);
+      saveProgress(pr);
+      window.UI.sfx.win();
+      host.innerHTML = '<div class="level-end">' + window.UI.emo(stars === 3 ? 'trophy' : 'star', 'xl') + '<h3>Qua màn ' + esc(window.Games.names[mode]) + '!</h3>' + starHtml(stars) +
+        '<div class="end-stats"><div><b>' + r.right + '/' + total + '</b><span>trúng</span></div><div><b>' + score + '</b><span>điểm' + (score >= best() ? ' · kỷ lục' : '') + '</span></div><div><b>x' + r.combo + '</b><span>combo dài nhất</span></div></div>' +
+        '<div class="actions"><button type="button" class="btn ghost" data-vmode="' + mode + '">↺ Chơi lại</button><button type="button" class="btn" data-act="home">Về bản đồ ›</button></div></div>';
+      window.UI.celebrate();
+    };
+    const opts = { goal, onResult, onEnd, speak, paused: () => paused };
+    if (mode === 'rain') opts.items = list.map(c => ({ id: c.id, card: c, jp: jp(c), vi: vi(c), say: say(c) }));
+    else opts.next = () => question(nextCard());
+    window.Games.run(mode, host, opts);
+  }
+
   // ---------- exercises (grammar cloze/choice, math number/choice) ----------
   function exerciseHtml(ex, idx, state) {
     const st = state || {};
@@ -487,13 +600,16 @@
     if (ex.type === 'number') return ex.display || String(ex.value);
     return (ex.accept || [])[0] || '';
   }
-  function gradeExercise(ex, idx, st) {
+  // root: the element the question is drawn in. Inputs are looked up inside it only: an obstacle
+  // window draws its own questions (same data-ex numbers) over the level behind it.
+  function gradeExercise(ex, idx, st, root) {
+    const scope = root || document;
     if (ex.type === 'cloze') {
       const blanks = K.parseCloze(ex.q).blanks;
-      st.values = blanks.map((_, b) => (document.querySelector('[data-ex="' + idx + '"][data-blank="' + b + '"]') || {}).value || '');
+      st.values = blanks.map((_, b) => (scope.querySelector('[data-ex="' + idx + '"][data-blank="' + b + '"]') || {}).value || '');
       st.result = blanks.every((acc, b) => K.checkText(st.values[b], acc));
     } else if (ex.type === 'number' || ex.type === 'text') {
-      st.value = (document.querySelector('.answer[data-ex="' + idx + '"]') || {}).value || '';
+      st.value = (scope.querySelector('.answer[data-ex="' + idx + '"]') || {}).value || '';
       st.result = K.checkAnswer(ex, st.value);
     }
     return st.result;
@@ -524,57 +640,195 @@
     return html;
   }
 
-  function exerciseBlock(list, onAllDone) {
+  /*
+   * Play engine: exercises are played like a game level, ONE question at a time.
+   *   - progress bar, score (+10, more with a combo), Combo xN from 3 right in a row, sounds
+   *   - right: praise and the next question comes by itself; wrong: the card shakes, the answer
+   *     and explanation stay until Enter / "Tiếp tục"
+   *   - practice: a missed question comes back 2–3 questions later; 5 misses = an obstacle:
+   *     review those 5, then answer all of them right to break the rocks and go on
+   *   - exam (opts.exam, the end-of-session test): a miss goes to the end of the queue and must be
+   *     cleared too; the score is what was right at the FIRST try
+   * Every miss is saved in the day's mistake bank (it comes back on the summit test).
+   * onAllDone(states): states[i].result = right at the first try. opts.key saves the stars (1–3).
+   */
+  const PRAISE = ['Chính xác!', 'Tuyệt!', 'Giỏi quá!', 'Đúng rồi!', 'Chuẩn luôn!', 'Quá đỉnh!'];
+  function gameStats() { return store.load('sf.game', { score: 0, obstacles: 0, fixed: 0 }); }
+  function addGame(patch) { const g = gameStats(); Object.keys(patch).forEach(k => { g[k] = (g[k] || 0) + patch[k]; }); store.save('sf.game', g); return g; }
+  function bankMiss(ex) {
+    const p = progress();
+    p.bank = p.bank || [];
+    if (!p.bank.some(x => x.q === ex.q && x.type === ex.type) && p.bank.length < 60) { p.bank.push(ex); saveProgress(p); }
+  }
+  function starsFor(right, total) { const r = total ? right / total : 0; return r >= 0.9 ? 3 : r >= 0.7 ? 2 : 1; }
+  function saveStars(key, n) { const p = progress(); p.stars = p.stars || {}; if (!(p.stars[key] >= n)) { p.stars[key] = n; saveProgress(p); } }
+  const starHtml = n => '<span class="stars">' + '★'.repeat(n) + '<span class="off">' + '★'.repeat(3 - n) + '</span></span>';
+  const plainQ = ex => String(ex.q || '').replace(/\{[^}]*\}/g, '＿＿');
+
+  // Overlay (obstacle, level end) on top of the lesson.
+  function overlay(html) {
+    let ov = $('play-ov');
+    if (!ov) { ov = document.createElement('div'); ov.id = 'play-ov'; ov.className = 'play-ov'; document.body.appendChild(ov); }
+    ov.innerHTML = '<div class="play-ov-box">' + html + '</div>';
+    ov.hidden = false;
+    return ov.querySelector('.play-ov-box');
+  }
+  function closeOverlay() { const ov = $('play-ov'); if (ov) { ov.hidden = true; ov.innerHTML = ''; } }
+
+  const PLAY_HANDLERS = ['check', 'choice', 'keyChoice', 'focusNext', 'diag', 'playNext', 'playAgain', 'obstacleGo', 'obstacleEnd', 'stopPlay'];
+  function exerciseBlock(list, onAllDone, opts) {
+    opts = opts || {};
+    const host = opts.host || $('exercises');
     const states = list.map(() => ({}));
-    const draw = () => {
-      $('exercises').innerHTML = list.map((ex, i) => '<div class="ex-wrap"><span class="ex-num">' + (i + 1) + '</span>' + exerciseHtml(ex, i, states[i]) + '</div>').join('');
-      const done = states.filter(s => s.result !== undefined).length;
-      $('ex-progress').textContent = done + '/' + list.length + ' câu · đúng ' + states.filter(s => s.result).length;
-      if (done === list.length && onAllDone) onAllDone(states);
+    const cleared = new Set();
+    let queue = list.map((_, i) => i);
+    let cur = null;
+    let combo = 0;
+    let bestCombo = 0;
+    let score = 0;
+    let errs = [];
+    let waiting = false; // answered wrong, waiting for "Tiếp tục"
+    let advance = null;
+    let over = false;
+    if (!list.length) { if (onAllDone) onAllDone(states); return states; }
+
+    const hud = () => {
+      const pct = Math.round(cleared.size / list.length * 100);
+      const right = opts.sub ? '<span class="rocks">' + list.map((_, k) => '<i class="rock' + (k < cleared.size ? ' gone' : '') + '"></i>').join('') + '</span>'
+        : (combo >= 3 ? '<span class="combo">Combo x' + combo + '</span>' : '') + '<span class="score">⭐ ' + score + '</span>' +
+          (opts.exam ? '' : '<span class="err-dots" title="Sai 5 lần sẽ gặp chướng ngại">Lỗi ' + [0, 1, 2, 3, 4].map(k => '<i class="' + (k < errs.length ? 'f' : '') + '"></i>').join('') + '</span>');
+      return '<div class="play-hud"><div class="play-bar"><span style="width:' + pct + '%"></span></div>' +
+        '<div class="play-stats"><span class="count">' + cleared.size + '/' + list.length + '</span>' + right + '</div></div>';
     };
-    // Keyboard flow: after an answer the next unanswered exercise gets the focus (its first blank,
-    // or the question itself so keys 1–4 pick an option), and the right Japanese is read aloud.
-    const nextOpen = from => { for (let j = from; j < list.length; j++) if (states[j].result === undefined) return j; for (let j = 0; j < from; j++) if (states[j].result === undefined) return j; return -1; };
-    const focusOn = j => {
-      if (j < 0) return;
-      const wrap = $('exercises').children[j];
-      if (!wrap) return;
-      wrap.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      const inp = wrap.querySelector('input:not([disabled])');
-      if (inp) inp.focus(); else if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    const draw = (shake) => {
+      const ex = list[cur.idx];
+      const st = cur.st;
+      let after = '';
+      if (st.result === true) after = '<p class="praise">' + esc(cur.praise) + (combo >= 3 ? ' · Combo x' + combo : '') + '</p>';
+      if (st.result === false) after = '<div class="actions"><button type="button" class="btn" data-act="play-next">Tiếp tục (Enter)</button></div>';
+      host.innerHTML = hud() + '<div class="play-card' + (shake ? ' shake' : '') + (st.result === true ? ' good' : '') + '">' +
+        (cur.retry ? '<span class="retry-tag">Làm lại câu đã sai</span>' : '') +
+        exerciseHtml(ex, cur.idx, st).replace('<p class="ok">✓ Đúng</p>', '') + after + '</div>';
+      const prog = $('ex-progress');
+      if (prog && !opts.sub) prog.textContent = cleared.size + '/' + list.length + ' câu';
+      if (st.result === undefined) { const inp = host.querySelector('input:not([disabled])'); if (inp) inp.focus(); else if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
     };
     const sayAnswer = ex => {
       if (ex.say) return speak(ex.say);
       if (ex.type === 'cloze') { const c = K.parseCloze(ex.q); speak(c.parts.map((t, b) => t + (c.blanks[b] ? c.blanks[b][0] : '')).join('')); }
     };
-    handlers.check = idx => { gradeExercise(list[idx], idx, states[idx]); draw(); sayAnswer(list[idx]); focusOn(nextOpen(idx + 1)); };
-    handlers.choice = (idx, k) => {
-      const st = states[idx];
-      if (st.result !== undefined) return;
-      st.picked = k;
-      st.result = k === list[idx].answer;
-      draw();
+    const settle = ok => {
+      const idx = cur.idx;
+      if (states[idx].result === undefined) states[idx].result = ok;
       sayAnswer(list[idx]);
-      focusOn(nextOpen(idx + 1));
+      if (ok) {
+        cleared.add(idx);
+        combo++;
+        bestCombo = Math.max(bestCombo, combo);
+        const pts = 10 + Math.min(combo, 10);
+        score += pts;
+        if (!opts.sub) addGame({ score: pts });
+        if (cur.retry && !opts.sub) addGame({ fixed: 1 });
+        if (combo >= 3) window.UI.sfx.combo(combo); else window.UI.sfx.good();
+        cur.praise = PRAISE[Math.floor(Math.random() * PRAISE.length)];
+        draw(false);
+        advance = setTimeout(next, 750);
+      } else {
+        combo = 0;
+        window.UI.sfx.bad();
+        if (!opts.sub) bankMiss(list[idx]);
+        // Practice: comes back 2–3 questions later. Exam / obstacle: at the end of the queue.
+        if (opts.exam || opts.sub) queue.push(idx); else queue.splice(Math.min(queue.length, 2 + Math.floor(Math.random() * 2)), 0, idx);
+        if (!opts.exam && !opts.sub && !errs.includes(idx)) errs.push(idx);
+        waiting = true;
+        draw(true);
+      }
     };
-    // Keys 1–4: answer the first open multiple-choice question; Enter outside a field: go to the next blank.
+    function next() {
+      clearTimeout(advance);
+      if (over) return;
+      waiting = false;
+      if (errs.length >= 5) return obstacle();
+      queue = queue.filter(i => !cleared.has(i));
+      if (!queue.length) return done();
+      const idx = queue.shift();
+      cur = { idx, st: {}, retry: states[idx].result === false };
+      draw(false);
+    }
+    function done() {
+      over = true;
+      if (opts.sub) { if (onAllDone) onAllDone(states); return; }
+      const right = states.filter(s => s.result).length;
+      const stars = starsFor(right, list.length);
+      if (opts.key) saveStars(opts.key, stars);
+      window.UI.sfx.win();
+      host.innerHTML = '<div class="level-end">' + window.UI.emo(stars === 3 ? 'trophy' : stars === 2 ? 'star' : 'seedling', 'xl') +
+        '<h3>' + (opts.exam ? 'Hoàn thành bài kiểm tra!' : 'Hoàn thành màn!') + '</h3>' + starHtml(stars) +
+        '<div class="end-stats"><div><b>' + right + '/' + list.length + '</b><span>đúng ngay lần đầu</span></div><div><b>' + score + '</b><span>điểm</span></div><div><b>x' + bestCombo + '</b><span>combo dài nhất</span></div></div>' +
+        '<div class="actions"><button type="button" class="btn ghost" data-act="play-again">↺ Chơi lại</button><button type="button" class="btn" data-act="home">Về bản đồ ›</button></div></div>';
+      window.UI.celebrate();
+      if (onAllDone) onAllDone(states);
+    }
+    // 5 misses: look at the five, then answer all of them right (a small level inside the level).
+    function obstacle() {
+      const five = errs.splice(0, 5);
+      addGame({ obstacles: 1 });
+      window.UI.sfx.rock();
+      const box = overlay('<div class="wall"></div><h2>Chướng ngại vật!</h2><p>Bạn đã sai 5 câu. Xem kỹ 5 câu này, rồi trả lời đúng hết để phá đá đi tiếp.</p>' +
+        '<ol class="ob-list">' + five.map(i => '<li><span>' + esc(plainQ(list[i])) + '</span><strong>' + esc(answerText(list[i])) + '</strong></li>').join('') + '</ol>' +
+        '<div class="actions"><button type="button" class="btn" data-act="obstacle-go">Tôi nhớ rồi, làm lại! (Enter)</button></div>');
+      box.scrollTop = 0;
+      // The level's own handlers, restored when the rocks are broken.
+      const mine = {};
+      PLAY_HANDLERS.forEach(h => { mine[h] = handlers[h]; });
+      const restore = () => PLAY_HANDLERS.forEach(h => { handlers[h] = mine[h]; });
+      handlers.keyChoice = () => true;
+      handlers.focusNext = () => handlers.obstacleGo();
+      handlers.obstacleGo = () => {
+        const inner = overlay('<h2>Phá đá</h2><div id="ob-host" class="ob-host"></div>');
+        exerciseBlock(five.map(i => list[i]), () => {
+          addGame({ fixed: five.length });
+          five.forEach(i => cleared.add(i));
+          window.UI.sfx.win();
+          overlay('<h2>Vượt chướng ngại!</h2><p>5 câu sai đã được sửa. Chúng sẽ quay lại ở bài kiểm tra cuối buổi để kiểm tra lần cuối.</p>' +
+            '<div class="actions"><button type="button" class="btn" data-act="obstacle-end">Đi tiếp → (Enter)</button></div>');
+          handlers.keyChoice = () => true;
+          handlers.obstacleEnd = () => { restore(); closeOverlay(); next(); };
+          handlers.focusNext = () => handlers.obstacleEnd();
+        }, { host: inner.querySelector('#ob-host'), sub: true });
+      };
+    }
+
+    handlers.check = idx => { if (!cur || idx !== cur.idx || cur.st.result !== undefined) return; settle(gradeExercise(list[idx], idx, cur.st, host)); };
+    handlers.choice = (idx, k) => {
+      if (!cur || idx !== cur.idx || cur.st.result !== undefined) return;
+      cur.st.picked = k;
+      cur.st.result = k === list[idx].answer;
+      settle(cur.st.result);
+    };
     handlers.keyChoice = n => {
-      const j = nextOpen(0);
-      if (j < 0) return false;
-      if (!list[j].options) { focusOn(j); return true; } // a blank to type in: go there instead
-      if (n >= list[j].options.length) return false;
-      handlers.choice(j, n);
+      if (!cur || over) return false;
+      if (waiting) { next(); return true; }
+      const ex = list[cur.idx];
+      if (!ex.options || cur.st.result !== undefined || n >= ex.options.length) return false;
+      handlers.choice(cur.idx, n);
       return true;
     };
-    handlers.focusNext = () => focusOn(nextOpen(0));
-    handlers.diag = (idx, step, same) => {
-      const st = states[idx];
-      if (same) { st.diag = step + 1; if (st.diag >= list[idx].steps.length) st.diagFound = undefined; } else st.diagFound = step;
-      draw();
+    handlers.focusNext = () => {
+      if (over) return;
+      if (waiting || (cur && cur.st.result === true)) return next();
+      const inp = host.querySelector('input:not([disabled])');
+      if (inp) inp.focus();
     };
-    draw();
-    const first = nextOpen(0);
-    if (first >= 0 && !list[first].options) { const inp = $('exercises').children[first].querySelector('input'); if (inp) inp.focus(); }
+    handlers.playNext = () => next();
+    handlers.playAgain = () => exerciseBlock(list, onAllDone, opts);
+    handlers.diag = (idx, step, same) => {
+      const st = cur.st;
+      if (same) { st.diag = step + 1; if (st.diag >= list[idx].steps.length) st.diagFound = undefined; } else st.diagFound = step;
+      draw(false);
+    };
+    handlers.stopPlay = () => { over = true; clearTimeout(advance); };
+    next();
     return states;
   }
 
@@ -632,9 +886,7 @@
       const ordered = byLevel(1).concat(slots, g.exercises || [], byLevel(3), byLevel(4), generated);
       const startExercises = () => {
         $('ex-head').hidden = false; $('exercises').hidden = false; $('ex-gate').innerHTML = '';
-        exerciseBlock(ordered, states => {
-          if (!progress().done[key]) { markDone(key); toast('Xong phần ngữ pháp', states.filter(s => s.result).length + '/' + states.length + ' câu đúng. Thử thêm Sắp xếp câu để nhớ trật tự từ.'); }
-        });
+        exerciseBlock(ordered, () => { if (!progress().done[key]) markDone(key); }, { key });
       };
       if (!guided.length) { startExercises(); return; }
       // "Try it" right under each example: same pattern, one blank; Enter checks, the full
@@ -815,12 +1067,10 @@
       '<div class="card-head"><h3>Practice <span class="muted small">· Tự làm</span></h3><span id="ex-progress" class="muted small"></span></div>' +
       '<p class="muted small">Làm ra giấy rồi nhập đáp số. Sai thì app dò cùng bạn xem lệch ở bước nào. Bài có số mới mỗi lần mở.</p><div id="exercises"></div>' +
       (window.MathGen ? '<div class="foot-group"><button type="button" class="btn ghost small" data-act="more-problems">+ More problems (đề mới)</button></div>' : '') + '</section>';
-    exerciseBlock(exercises, states => {
-      if (!progress().done[key]) { markDone(key); toast('Xong phần bài tập', states.filter(s => s.result).length + '/' + states.length + ' bài đúng.'); }
-    });
+    exerciseBlock(exercises, () => { if (!progress().done[key]) markDone(key); }, { key });
     handlers.moreProblems = () => {
       const more = shuffle(topics.flatMap(x => gen(x.id, mixed ? 1 : 4)));
-      exerciseBlock(more, states => toast('Xong lượt đề mới', states.filter(s => s.result).length + '/' + states.length + ' bài đúng.'));
+      exerciseBlock(more, null, {});
     };
   }
 
@@ -916,14 +1166,17 @@
   }
 
   function renderTest(day, key, minutes) {
-    const list = testQuestions(day);
+    // The summit: every question missed today in this subject comes back first, then the test.
+    const fresh = testQuestions(day);
+    const bank = (progress().bank || []).filter(b => !fresh.some(q => q.q === b.q && q.type === b.type));
+    const list = shuffle(bank).concat(fresh);
     let left = (minutes || 20) * 60;
     $('lesson-main').innerHTML = back() + '<section class="card">' +
-      '<div class="card-head"><h2>Kiểm tra cuối buổi</h2><span class="countdown" id="test-timer">' + (minutes || 20) + ':00</span></div>' +
-      '<p class="muted small">Mọi từ, Kanji và mẫu ngữ pháp hôm nay (mỗi thứ ít nhất 1 câu) + vài câu ôn bài cũ. Câu sai sẽ vào Sổ lỗi sai để ôn lại.</p>' +
+      '<div class="card-head"><h2>' + window.UI.emo('trophy', 'sm') + 'Đỉnh núi · Kiểm tra cuối buổi</h2><span class="countdown" id="test-timer">' + (minutes || 20) + ':00</span></div>' +
+      '<p class="muted small">' + (bank.length ? bank.length + ' câu bạn đã sai hôm nay quay lại trước, rồi đến ' : '') + 'mọi từ, Kanji và mẫu ngữ pháp hôm nay + vài câu ôn bài cũ. Câu sai phải làm lại đến khi đúng mới được gạch; điểm tính theo lần trả lời đầu tiên.</p>' +
       '<div class="card-head"><h3>' + list.length + ' câu</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>' +
       '<div class="actions"><button type="button" class="btn" data-act="finish-test">Nộp bài</button></div></section>';
-    const states = exerciseBlock(list, () => finish());
+    const states = exerciseBlock(list, () => finish(), { exam: true, key });
     clearInterval(timer);
     timer = setInterval(() => {
       left--;
@@ -936,6 +1189,7 @@
       if (finished) return;
       finished = true;
       clearInterval(timer);
+      if (handlers.stopPlay) handlers.stopPlay();
       const srs = store.load('sf.srs', {});
       list.forEach((q, i) => { if (q.cardId) srs[q.cardId] = SRS.review(srs[q.cardId], Boolean(states[i].result), todayKey()); });
       store.save('sf.srs', srs);
@@ -943,6 +1197,10 @@
       const pr = progress();
       pr.test = { score, total: list.length, at: Date.now() };
       pr.done[key] = Date.now();
+      // The mistake bank now holds only what was missed on this test (it comes back next time).
+      pr.bank = list.filter((q, i) => states[i].result === false);
+      pr.stars = pr.stars || {};
+      pr.stars[key] = Math.max(pr.stars[key] || 0, starsFor(score, list.length));
       saveProgress(pr);
       // The test closes the session: tick it in the calendar too, so both views agree.
       const sessions = store.load('sf.done', {});
@@ -970,15 +1228,21 @@
       '<ul class="tips">' + guides.map(g => '<li>' + esc(g) + '</li>').join('') + '</ul>' +
       (bridge ? '<div class="foot-group"><button type="button" class="btn ghost small" data-act="practice">Mở thẻ ôn tập / Sổ lỗi sai</button></div>' : '') +
       (exercises.length ? '<div class="card-head"><h3>Bài tập tổng hợp</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>' : '') + '</section>';
-    if (exercises.length) exerciseBlock(exercises, () => markDone(key));
+    if (exercises.length) exerciseBlock(exercises, () => markDone(key), { key });
     else markDone(key);
   }
 
   // ---------- navigation ----------
   const handlers = {};
   function back() { return '<button type="button" class="btn ghost small back-btn" data-act="home">‹ Về danh sách phần học</button>'; }
-  function home() {
+  function stopAll() {
     clearInterval(timer);
+    if (handlers.stopPlay) handlers.stopPlay();
+    closeOverlay();
+    PLAY_HANDLERS.forEach(h => { delete handlers[h]; });
+  }
+  function home() {
+    stopAll();
     view.section = null;
     const day = plan[date];
     renderChrome(day);
@@ -989,6 +1253,7 @@
     const day = plan[date];
     const s = sectionsOf(day).find(x => x.key === key);
     if (!s) return;
+    stopAll();
     view.section = key;
     const p = s.part;
     if (p.kind === 'vocab' || p.kind === 'kanji') renderVocab(p, key);
@@ -1004,7 +1269,7 @@
   document.addEventListener('click', e => {
     const t = e.target.closest('[data-section],[data-act],[data-go],[data-check],[data-choice],[data-diag],[data-speak],[data-next-step],[data-open],[data-vmode],[data-furi],[data-card],[data-reveal],[data-mleft],[data-mright],[data-opt],[data-typecheck],[data-qnext],[data-gmode],[data-pick],[data-unpick],[data-rcheck],[data-rnext],[data-sshow],[data-snext],[data-scope],[data-qashow],[data-qacheck],[data-qanext],[data-trycheck]');
     if (!t) return;
-    if (t.dataset.section) return openSection(t.dataset.section);
+    if (t.dataset.section) return tryOpenSection(t.dataset.section);
     const d = t.dataset;
     if (d.vmode) return handlers.vmode(d.vmode);
     if (d.gmode) return handlers.gmode(d.gmode);
@@ -1042,12 +1307,17 @@
     }
     const act = t.dataset.act;
     if (act === 'home') return home();
+    if (act === 'sound') { window.UI.setSound(!window.UI.soundOn()); return home(); }
     if (act === 'practice' && bridge) return bridge.openPractice(subjectId, '');
     if (act === 'finish-test' && handlers.finishTest) return handlers.finishTest();
     if (act === 'more-problems' && handlers.moreProblems) return handlers.moreProblems();
     if (act === 'skip-tries' && handlers.skipTries) return handlers.skipTries();
     if (act === 'vocab-all' && handlers.vocabAll) return handlers.vocabAll();
     if (act === 'vocab-next' && handlers.vocabNext) return handlers.vocabNext();
+    if (act === 'play-next' && handlers.playNext) return handlers.playNext();
+    if (act === 'play-again' && handlers.playAgain) return handlers.playAgain();
+    if (act === 'obstacle-go' && handlers.obstacleGo) return handlers.obstacleGo();
+    if (act === 'obstacle-end' && handlers.obstacleEnd) return handlers.obstacleEnd();
   });
   document.addEventListener('change', e => {
     if (e.target.dataset.checklist !== undefined && handlers.checklist) handlers.checklist(Number(e.target.dataset.checklist), e.target.checked);
@@ -1074,11 +1344,13 @@
     }
     const input = e.target.closest('input.blank, input.answer');
     if (input && input.classList.contains('blank')) {
-      const blanks = [...document.querySelectorAll('input.blank[data-ex="' + input.dataset.ex + '"]')];
+      const blanks = [...(input.closest('.play-card') || document).querySelectorAll('input.blank[data-ex="' + input.dataset.ex + '"]')];
       const after = blanks[blanks.indexOf(input) + 1];
       if (after) { after.focus(); return; }
     }
     if (input) return handlers.check(Number(input.dataset.ex));
+    if (!inField && document.querySelector('#play-ov [data-act="obstacle-end"]') && handlers.obstacleEnd) return handlers.obstacleEnd();
+    if (!inField && document.querySelector('#play-ov [data-act="obstacle-go"]') && handlers.obstacleGo) return handlers.obstacleGo();
     if (!inField && document.querySelector('[data-act="vocab-next"]') && handlers.vocabNext) return handlers.vocabNext();
     if (!inField && document.getElementById('exercises') && handlers.focusNext) handlers.focusNext();
   });
