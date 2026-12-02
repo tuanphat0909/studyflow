@@ -253,7 +253,9 @@ function openLesson(subjectId, date) {
   const w = new BrowserWindow({
     show: !NO_WINDOWS, width: 1040, height: 880, minWidth: 420, minHeight: 520, title: 'StudyFlow · Buổi học',
     icon: path.join(ASSETS, 'icon.png'), backgroundColor: '#141513',
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    // Automated checks (--no-windows) never show the window; without this the games' animation
+    // frames would not run there. A shown window is unaffected.
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: !NO_WINDOWS },
   });
   w.loadFile(path.join(__dirname, '..', 'renderer', 'lesson.html'), { query });
   w.on('closed', () => lessonWindows.delete(key));
