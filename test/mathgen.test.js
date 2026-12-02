@@ -30,3 +30,13 @@ test('a batch has no duplicate problems', () => {
   const batch = M.generate('m-t3', 8, seeded(3));
   assert.equal(new Set(batch.map(p => p.q)).size, batch.length);
 });
+
+test('generated problems never write a coefficient or exponent of 1 (1x², − 1x, sin(1x), x^1)', () => {
+  const MG = require('../src/core/mathgen.js');
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const bad = /(^|[^\d.,])1(x|e\^|sin|cos|ln)|x\^1(?![\d.])/;
+  MG.topics.forEach(id => MG.generate(id, 60, rnd).forEach(p => {
+    [p.q].concat(p.steps.flatMap(s => [s.do || '', s.mistake || ''])).forEach(text => assert.ok(!bad.test(text), id + ': ' + text));
+  }));
+});
