@@ -479,7 +479,57 @@
     const carry = {}; // shared across the week's days, reset every Monday
     const days = [];
     for (let i = 0; i < 7; i++) days.push(buildDay(addDays(monday, i), s, carry));
+    days.forEach(d => applyCatchUp(d, s));
+    // The missed day's sessions say where they went (they still count for its lesson plan).
+    const movedTo = {};
+    Object.keys(s.dayOverrides || {}).forEach(k => { const from = s.dayOverrides[k] && s.dayOverrides[k].catchUp; if (from) movedTo[from] = k; });
+    days.forEach(d => { if (movedTo[d.key]) d.blocks.forEach(b => { if (b.type === 'study') b.movedTo = movedTo[d.key]; }); });
     return days;
+  }
+
+  /*
+   * Catch-up: dayOverrides[D].catchUp = K (a missed earlier day). The evening of K (its study
+   * sessions and the breaks between them) is played first on D, from D's first study session,
+   * then D's own evening follows after a short break. The moved sessions keep K's ids, so
+   * "Vào học" opens K's lesson and ticking one marks K's session done; the lesson plans of
+   * every other day stay as they are.
+   */
+  const CATCH_UP_GAP = 10;
+  function applyCatchUp(day, s) {
+    const over = s.dayOverrides && s.dayOverrides[day.key];
+    const fromKey = over && over.catchUp;
+    if (!fromKey || day.beforeStart) return;
+    const from = parseDate(fromKey);
+    if (!from) return;
+    // K is built from its own week with the normal rules, so it shows exactly what K showed.
+    const monday = startOfWeek(from);
+    const carry = {};
+    let src = null;
+    for (let i = 0; i < 7; i++) { const d = buildDay(addDays(monday, i), s, carry); if (d.key === fromKey) src = d; }
+    if (!src || src.beforeStart) return;
+    const srcStudies = src.blocks.filter(b => b.type === 'study');
+    if (!srcStudies.length) return;
+    const first = srcStudies[0].start;
+    const last = srcStudies[srcStudies.length - 1].end;
+    const moved = src.blocks.filter(b => (b.type === 'study' || b.type === 'break') && b.start >= first && b.end <= last);
+    const span = last - first;
+    const mine = day.blocks.filter(b => b.type === 'study');
+    const at = mine.length ? mine[0].start : toMin(over.eveningStart || s.eveningStart);
+    const shift = span + CATCH_UP_GAP;
+    // D's own evening (everything from its first session on, except sleep) moves later.
+    day.blocks.forEach(b => {
+      if (b.type === 'sleep' || b.start < at) return;
+      b.start += shift; b.end += shift;
+      if (b.type !== 'study') b.id = day.key + '@' + b.type + '@' + b.start;
+    });
+    const inserted = moved.map(b => Object.assign({}, b, { start: b.start - first + at, end: b.end - first + at, catchUpFrom: fromKey }));
+    inserted.push({ type: 'break', start: at + span, end: at + shift, id: day.key + '@break@' + (at + span) });
+    day.blocks = day.blocks.concat(inserted).sort((a, b) => a.start - b.start);
+    // Sleep starts when the last session ends (now possibly late at night).
+    const lastEnd = Math.max(...day.blocks.filter(b => b.type !== 'sleep').map(b => b.end));
+    day.blocks.forEach(b => { if (b.type === 'sleep' && b.start < lastEnd) { b.start = lastEnd; b.id = day.key + '@sleep@' + lastEnd; } });
+    day.blocks = day.blocks.filter(b => b.type !== 'sleep' || b.end > b.start).sort((a, b) => a.start - b.start);
+    day.catchUpFrom = fromKey;
   }
 
   function cloneDefaults() { return JSON.parse(JSON.stringify(DEFAULTS)); }
