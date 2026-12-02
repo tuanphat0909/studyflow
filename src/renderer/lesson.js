@@ -168,15 +168,88 @@
     return window.Curriculum.budget(out.map(s => Object.assign({}, s, { weight: s.minutes })), total);
   }
 
+  // ---------- game state (coins, mistakes, quests, collection: core/gamestate.js) ----------
+  const GS = window.GameState;
+  function game() { return GS.normalize(store.load('sf.game', null)); }
+  function saveGame(g) { store.save('sf.game', g); }
+  const starHtml = n => '<span class="stars">' + '★'.repeat(n) + '<span class="off">' + '★'.repeat(3 - n) + '</span></span>';
+
   /*
-   * The day as a path of stations (like a game map): done ✓ with its stars, the current one
-   * glows with "Chơi", later ones are locked 🔒 (a second click opens one early, so a section that
-   * cannot be finished never blocks the day). The last station is the summit (the test).
+   * Every section is a ladder of steps, each unlocked by passing the one before (like levels):
+   *   vocabulary  learn → match cards → balloons   → practice (3 ❤️) → speed
+   *   kanji       learn → match cards → kanji rain → practice (3 ❤️) → speed
+   *   grammar     learn (the lesson + "try it") → practice → chase → speed
+   *   math topic  learn (theory + worked examples) → practice → speed
+   * The section counts as done once its practice is passed; the other steps add stars.
+   */
+  const STEP_INFO = {
+    learn: ['📖', 'Học trước', 'Thẻ lật + nghe · bảng tra'],
+    match: ['🃏', 'Ghép thẻ', 'Ghép từng cặp, nhiều màn · ít lỗi = nhiều ★'],
+    balloon: ['🎈', 'Bắn bóng bay', 'Thấy nghĩa, bắn đúng từ trước khi bóng bay mất · qua: ≥60% đúng'],
+    rain: ['☄️', 'Mưa chữ', 'Chữ rơi nhanh dần, bấm đúng nghĩa để phá · qua: ≥60% đúng'],
+    prac: ['🎯', 'Luyện tập', '10 câu · 3 ❤️ · giải thích từng câu · qua bậc này là xong phần'],
+    chase: ['👹', 'Đuổi bắt', 'Mỗi câu có giờ, quỷ đuổi theo · chậm hoặc sai là mất ❤️'],
+    speed: ['⚡', 'Tốc độ', 'Đúng càng nhiều càng tốt trước khi hết giờ · sai tái phạm −8 giây'],
+  };
+  const LEARN_DESC = { vocab: 'Thẻ lật + nghe · bảng tra', kanji: 'Thẻ Kanji: âm Hán Việt, cách đọc · bảng tra', grammar: 'Mục tiêu, bảng chia, quy tắc, ví dụ + thử làm', topic: 'Theory, tips, worked examples (giải từng bước)' };
+  function ladderOf(kind) {
+    return { vocab: ['learn', 'match', 'balloon', 'prac', 'speed'], kanji: ['learn', 'match', 'rain', 'prac', 'speed'],
+      grammar: ['learn', 'prac', 'chase', 'speed'], topic: ['learn', 'prac', 'speed'], mixed: ['prac', 'speed'] }[kind] || null;
+  }
+  const secOf = key => (plan[date] ? sectionsOf(plan[date]).find(x => x.key === key) : null);
+  function stepRec(sec, step) { return ((progress().steps || {})[sec] || {})[step] || { plays: 0, stars: 0, best: 0 }; }
+  function stepPassed(sec, step) { const s = stepRec(sec, step); return step === 'learn' ? s.plays > 0 : s.stars > 0; }
+  function saveStep(sec, step, stars, best) {
+    const p = progress();
+    p.steps = p.steps || {};
+    p.steps[sec] = p.steps[sec] || {};
+    const old = p.steps[sec][step] || { plays: 0, stars: 0, best: 0 };
+    p.steps[sec][step] = { plays: old.plays + 1, stars: Math.max(old.stars, stars || 0), best: Math.max(old.best || 0, best || 0) };
+    if (step === 'prac' && stars > 0) {
+      p.done[sec] = p.done[sec] || Date.now();
+      p.stars = p.stars || {};
+      p.stars[sec] = Math.max(p.stars[sec] || 0, stars);
+    }
+    saveProgress(p);
+  }
+  function stepOpen(sec, ladder, i) { return i === 0 || stepRec(sec, ladder[i]).plays > 0 || stepPassed(sec, ladder[i - 1]); }
+
+  /*
+   * The day as a path of stations: done ✓ with stars, the current one glows, later ones locked 🔒
+   * (a second click opens one early, so a section that cannot be finished never blocks the day).
+   * The last station is the boss (the end-of-session test). Above it: the study buddy, title,
+   * streak, coins, today's quests and the doors to the notebook, the shop and the collection.
    */
   let unlockArmed = null;
   function stationState(sections, p) {
     const firstOpen = sections.findIndex(s => !p.done[s.key]);
     return sections.map((s, i) => ({ s, done: Boolean(p.done[s.key]), cur: i === firstOpen, locked: firstOpen >= 0 && i > firstOpen }));
+  }
+  function hubHtml(nextName) {
+    const g = game();
+    const day = todayKey();
+    const t = GS.title(g.xp);
+    const toFix = GS.toFix(g, subjectId).length;
+    const quests = GS.questList(g, day);
+    saveGame(g); // today's quests are now fixed
+    const strk = GS.streak(g, day);
+    const pct = t.next ? Math.round((g.xp - t.from) / (t.next.at - t.from) * 100) : 100;
+    return '<div class="hub">' +
+      '<div class="pet">' + window.Pet.svg(toFix > 9 ? 'normal' : 'happy') + '<div class="bubble">' +
+        window.Pet.line({ toFix, streak: strk, questsLeft: quests.filter(q => !q.claimed).length, questsTotal: quests.length, firstVisit: !g.xp, nextName }) + '</div></div>' +
+      '<div class="player-card"><div class="rank"><span class="rank-jp">' + esc(t.jp) + '</span><div><b>' + esc(t.vi) + '</b>' +
+        '<div class="play-bar"><span style="width:' + pct + '%"></span></div><small class="muted">' + g.xp + ' XP' + (t.next ? ' · còn ' + (t.next.at - g.xp) + ' XP lên ' + esc(t.next.vi) : ' · cấp cao nhất') + '</small></div></div>' +
+        '<div class="statrow"><div><b>🔥 ' + strk + '</b><small>ngày liên tiếp</small></div><div><b>🪙 ' + g.coins + '</b><small>xu</small></div>' +
+        '<div><b style="color:' + (toFix ? '#e8505b' : 'var(--accent)') + '">' + toFix + '</b><small>lỗi chưa sửa</small></div>' +
+        '<div><b>' + ((g.col[subjectId] || []).length) + '</b><small>đã sưu tập</small></div></div></div>' +
+      '<div class="quests"><div class="q-head"><b>🎯 Nhiệm vụ hôm nay</b><span class="muted small">mỗi nhiệm vụ +15🪙 · đủ 3: +20🪙</span></div>' +
+        quests.map(q => '<div class="quest' + (q.claimed ? ' claimed' : '') + '"><span class="q-ic">' + q.icon + '</span><div class="q-body"><div>' + esc(q.text) + '</div><div class="play-bar"><span style="width:' + (q.have / q.need * 100) + '%"></span></div></div>' +
+          '<span class="q-r">' + (q.claimed ? '✅' : q.done ? '<button type="button" class="btn small" data-claim="' + q.j + '">Nhận</button>' : q.have + '/' + q.need) + '</span></div>').join('') + '</div>' +
+      '<div class="hub-doors"><button type="button" class="btn ghost small" data-act="notebook">📕 Sổ điểm yếu' + (toFix ? ' (' + toFix + ')' : '') + '</button>' +
+        '<button type="button" class="btn ghost small" data-act="shop">🏪 Cửa hàng</button>' +
+        '<button type="button" class="btn ghost small" data-act="collection">📚 Bộ sưu tập</button>' +
+        '<button type="button" class="btn ghost small" data-act="sound">' + (window.UI.soundOn() ? '🔊 Âm thanh' : '🔇 Tắt tiếng') + '</button></div>' +
+      '</div>';
   }
   function renderOverview(day) {
     const p = progress();
@@ -184,44 +257,207 @@
     const total = sections.reduce((a, s) => a + s.minutes, 0);
     const st = stationState(sections, p);
     const doneN = st.filter(x => x.done).length;
-    const g = gameStats();
-    $('lesson-main').innerHTML =
-      '<section class="card map-card">' +
-      '<div class="player"><div class="p-stats"><div><b>' + g.score + '</b><span>điểm</span></div><div><b>' + (g.obstacles || 0) + '</b><span>chướng ngại đã phá</span></div><div><b>' + (g.fixed || 0) + '</b><span>lỗi đã sửa</span></div></div>' +
-      '<button type="button" class="btn ghost small" data-act="sound">' + (window.UI.soundOn() ? '🔊 Âm thanh: bật' : '🔇 Âm thanh: tắt') + '</button></div>' +
+    const cur = st.find(x => x.cur);
+    $('lesson-main').innerHTML = '<section class="card map-card">' + hubHtml(cur ? cur.s.name : '') +
       '<div class="card-head"><h2>Hành trình hôm nay</h2><span class="muted small">' + total + ' phút, đúng bằng buổi học trong lịch</span></div>' +
       '<div class="journey"><div class="play-bar"><span style="width:' + Math.round(doneN / sections.length * 100) + '%"></span></div><span class="muted small">Đã vượt ' + doneN + '/' + sections.length + ' chặng</span></div>' +
-      '<ol class="stations">' + st.map(({ s, done, cur, locked }, i) => {
-        const summit = s.key === 'test';
-        const stars = (p.stars || {})[s.key] || (done ? 3 : 0);
-        const right = locked ? '<span class="lock">🔒</span>' : cur ? '<span class="go">Chơi ›</span>' : done ? starHtml(Math.min(3, stars)) : '';
-        return '<li><button type="button" class="station' + (done ? ' done' : '') + (cur ? ' cur' : '') + (locked ? ' locked' : '') + (summit ? ' summit' : '') + '" data-section="' + s.key + '">' +
-          '<span class="st-no">' + (summit ? '頂' : done ? '✓' : i + 1) + '</span>' +
-          '<span class="sec-icon">' + window.UI.emo(summit ? 'trophy' : s.part && s.part.extra ? 'seedling' : s.icon) + '</span>' +
-          '<span class="sec-text"><strong>' + esc(summit ? 'Đỉnh núi · ' + s.name : s.name) + '</strong><span>' + esc(s.detail) + ' · ~' + s.minutes + ' phút</span></span>' +
+      '<ol class="stations">' + st.map(({ s, done, cur: isCur, locked }, i) => {
+        const boss = s.key === 'test';
+        const stars = (p.stars || {})[s.key] || 0;
+        const right = locked ? '<span class="lock">🔒</span>' : isCur ? '<span class="go">Chơi ›</span>' : done ? starHtml(Math.min(3, stars || 1)) : '';
+        return '<li><button type="button" class="station' + (done ? ' done' : '') + (isCur ? ' cur' : '') + (locked ? ' locked' : '') + (boss ? ' summit' : '') + '" data-section="' + s.key + '">' +
+          '<span class="st-no">' + (boss ? '👹' : done ? '✓' : i + 1) + '</span>' +
+          '<span class="sec-icon">' + window.UI.emo(boss ? 'trophy' : s.part && s.part.extra ? 'seedling' : s.icon) + '</span>' +
+          '<span class="sec-text"><strong>' + esc(boss ? 'Boss cuối buổi · ' + s.name : s.name) + '</strong><span>' + esc(s.detail) + ' · ~' + s.minutes + ' phút</span></span>' +
           '<span class="sec-meta">' + right + '</span></button></li>';
       }).join('') + '</ol>' +
-      (p.test ? '<p class="small">Đỉnh núi lần trước: <strong>' + p.test.score + '/' + p.test.total + '</strong> câu đúng ngay lần đầu.</p>' : '') +
+      (p.test ? '<p class="small">Boss lần trước: <strong>' + p.test.score + '/' + p.test.total + '</strong> câu đúng ngay lần đầu.</p>' : '') +
       '</section>';
   }
-  // Locked station: the first click explains, a second click within 4 s opens it anyway.
+  // Locked station / step: the first click explains, a second click within 4 s opens it anyway.
+  function lockedClick(id, what) {
+    if (unlockArmed === id) { unlockArmed = null; return true; }
+    unlockArmed = id;
+    setTimeout(() => { if (unlockArmed === id) unlockArmed = null; }, 4000);
+    toast(what + ' đang khoá', 'Hoàn thành bước trước để mở. Bấm lần nữa nếu muốn mở sớm.');
+    return false;
+  }
   function tryOpenSection(key) {
-    const day = plan[date];
-    const st = stationState(sectionsOf(day), progress()).find(x => x.s.key === key);
-    if (st && st.locked && unlockArmed !== key) {
-      unlockArmed = key;
-      setTimeout(() => { if (unlockArmed === key) unlockArmed = null; }, 4000);
-      toast('Chặng này đang khoá', 'Hoàn thành chặng trước để mở. Bấm lần nữa nếu muốn mở sớm.');
-      return;
-    }
+    const st = stationState(sectionsOf(plan[date]), progress()).find(x => x.s.key === key);
+    if (st && st.locked && !lockedClick('sec:' + key, 'Chặng này')) return;
     unlockArmed = null;
     openSection(key);
   }
 
-  // ---------- vocabulary & kanji: the study modes of Hanasō, plus listening and matching ----------
-  const GAME_MODES = [['balloon', '🎈 Bắn bóng'], ['mole', '🔨 Đập chuột'], ['rain', '🌧 Mưa chữ']];
-  const VOCAB_MODES = [['table', 'Bảng từ'], ['cards', 'Thẻ'], ['hide', 'Che nghĩa'], ['choose', 'Chọn nghĩa'], ['type', 'Nhìn nghĩa, gõ từ'], ['listen', 'Nghe chọn từ'], ['match', 'Ghép cặp']].concat(GAME_MODES);
-  const KANJI_MODES = [['table', 'Bảng Kanji'], ['cards', 'Thẻ'], ['hide', 'Che cách đọc'], ['choose', 'Chọn cách đọc'], ['type', 'Gõ cách đọc'], ['meaning', 'Chọn nghĩa · Hán Việt']].concat(GAME_MODES);
+  // ---------- one section: its ladder of steps ----------
+  function backToSection(key) { return '<button type="button" class="btn ghost small back-btn" data-sec-open="' + key + '">‹ Về các bậc của phần này</button>'; }
+  function renderSection(key) {
+    stopAll();
+    view.section = key;
+    const s = secOf(key);
+    const p = s.part;
+    const ladder = ladderOf(p.kind);
+    const title = p.kind === 'grammar' || p.kind === 'topic' ? titleOf(p.ref) : s.name + ' · ' + s.detail;
+    const firstOpen = ladder.findIndex(st => !stepPassed(key, st));
+    const extras = p.kind === 'vocab' || p.kind === 'kanji' ? [['table', '📋 Bảng tra'], ['mole', '🔨 Đập chuột']]
+      : p.kind === 'grammar' ? [['reorder', '🧩 Sắp xếp câu'], ['pick', '🔎 Chọn câu đúng nghĩa'], ['shadow', '🗣 Nghe & nhắc lại']].concat((itemById(p.ref).qa || []).length ? [['qa', '💬 Nghe & trả lời']] : [])
+      : p.kind === 'topic' ? [['more', '🔁 Đề mới (số mới)']] : [];
+    $('lesson-main').innerHTML = back() + '<section class="card"><div class="card-head"><h2>' + esc(title) + '</h2><span class="muted small">' + esc(s.name) + ' · ~' + s.minutes + ' phút</span></div>' +
+      '<p class="muted small">Đi từng bậc từ trên xuống. Qua <b>🎯 Luyện tập</b> là xong phần này; các bậc khác cho thêm ⭐ và 🪙.</p>' +
+      '<ol class="ladder">' + ladder.map((step, i) => {
+        const info = STEP_INFO[step];
+        const rec = stepRec(key, step);
+        const open = stepOpen(key, ladder, i);
+        const passed = stepPassed(key, step);
+        const isCur = i === firstOpen;
+        const right = !open ? '<span class="lock">🔒</span>' : step === 'learn' ? (passed ? '<span class="ok">✓ đã học</span>' : '<span class="go">Học ›</span>')
+          : rec.plays ? starHtml(rec.stars) + (step === 'speed' && rec.best ? '<small class="muted"> kỷ lục ' + rec.best + '</small>' : '') : isCur ? '<span class="go">Chơi ›</span>' : '';
+        return '<li><button type="button" class="step' + (passed ? ' done' : '') + (isCur ? ' cur' : '') + (!open ? ' locked' : '') + '" data-step="' + step + '" data-sec="' + key + '">' +
+          '<span class="step-ic">' + info[0] + '</span><span class="sec-text"><strong>' + esc(info[1]) + (step === 'prac' ? ' <span class="tag">mốc xong phần</span>' : '') + '</strong><span>' + esc(step === 'learn' ? LEARN_DESC[p.kind] || info[2] : info[2]) + '</span></span>' +
+          '<span class="sec-meta">' + right + '</span></button></li>';
+      }).join('') + '</ol>' +
+      (extras.length ? '<h3 class="extra-h">Luyện thêm <span class="muted small">· không tính ⭐</span></h3><div class="chips">' + extras.map(([k, v]) => '<span class="chip"><button type="button" data-extra="' + k + '" data-sec="' + key + '">' + esc(v) + '</button></span>').join('') + '</div>' : '') +
+      '</section>';
+    window.scrollTo(0, 0);
+  }
+  function tryOpenStep(key, step) {
+    const s = secOf(key);
+    if (!s) return;
+    const ladder = ladderOf(s.part.kind);
+    const i = ladder.indexOf(step);
+    if (i < 0) return;
+    if (!stepOpen(key, ladder, i) && !lockedClick('step:' + key + step, 'Bậc này')) return;
+    unlockArmed = null;
+    openStep(key, step);
+  }
+  // A step's round is drawn under a small header with a way back to the ladder.
+  function roundShell(key, heading, sub) {
+    stopAll();
+    view.section = key;
+    $('lesson-main').innerHTML = backToSection(key) + '<section class="card round-card"><div class="card-head"><h2>' + heading + '</h2><span class="muted small">' + esc(sub || '') + '</span></div><div id="exercises"></div></section>';
+    window.scrollTo(0, 0);
+  }
+  function openStep(key, step) {
+    const s = secOf(key);
+    const p = s.part;
+    const info = STEP_INFO[step];
+    const heading = info[0] + ' ' + esc(info[1]);
+    if (p.kind === 'vocab' || p.kind === 'kanji') {
+      const isKanji = p.kind === 'kanji';
+      const list = p.cardIds.map(cardById).filter(Boolean);
+      if (step === 'learn') return renderVocabLearn(p, key);
+      if (step === 'match') return renderMatch(p, key);
+      if (step === 'balloon' || step === 'rain') { roundShell(key, heading, s.detail); return playGame(step, key, list, isKanji, $('exercises'), step); }
+      if (step === 'prac') { roundShell(key, heading, s.detail); return playRound(vocabQs(list, isKanji, 10), { mode: 'prac', sec: key, step, again: () => openStep(key, step) }); }
+      if (step === 'speed') { roundShell(key, heading + ' · 90 giây', s.detail); return playRound(vocabQs(list, isKanji, Math.max(24, list.length * 3)), { mode: 'speed', seconds: 90, thresholds: [8, 13, 18], sec: key, step, again: () => openStep(key, step) }); }
+    }
+    if (p.kind === 'grammar') {
+      const g = itemById(p.ref);
+      if (step === 'learn') return renderGrammar(p, key, 'learn');
+      const all = grammarList(g);
+      if (step === 'prac' || step === 'chase') { roundShell(key, heading, g.title); return playRound(spread(all, 10), { mode: step, sec: key, step, again: () => openStep(key, step) }); }
+      if (step === 'speed') { roundShell(key, heading + ' · 90 giây', g.title); return playRound(shuffle(all), { mode: 'speed', seconds: 90, thresholds: [5, 8, 11], sec: key, step, again: () => openStep(key, step) }); }
+    }
+    if (p.kind === 'topic' || p.kind === 'mixed') {
+      const topics = (p.refs || [p.ref]).map(itemById).filter(Boolean);
+      if (step === 'learn') return renderTopic(p, key);
+      const gen = (id, n) => (window.MathGen ? window.MathGen.generate(id, n) : []);
+      const tag = (list, id) => list.map(x => Object.assign({ cat: id }, x));
+      if (step === 'prac') {
+        const list = shuffle(topics.flatMap(t => tag(shuffle(t.exercises || []).slice(0, p.refs ? 2 : 6).concat(gen(t.id, p.refs ? 1 : 4)), t.id))).slice(0, 10);
+        roundShell(key, heading, topics[0].title);
+        return playRound(list, { mode: 'prac', sec: key, step, again: () => openStep(key, step) });
+      }
+      if (step === 'speed') {
+        const list = shuffle(topics.flatMap(t => tag((t.exercises || []).concat(gen(t.id, 12)), t.id)));
+        roundShell(key, heading + ' · 3 phút', topics[0].title);
+        return playRound(list, { mode: 'speed', seconds: 180, thresholds: [2, 4, 6], sec: key, step, again: () => openStep(key, step) });
+      }
+    }
+  }
+  // Practice keeps the easy → hard order of a list: n items spread over the whole list.
+  function spread(list, n) {
+    if (list.length <= n) return list.slice();
+    const out = [];
+    for (let k = 0; k < n; k++) out.push(list[Math.floor(k * list.length / n + Math.random() * (list.length / n))]);
+    return Array.from(new Set(out));
+  }
+  function openExtra(key, extra) {
+    const s = secOf(key);
+    const p = s.part;
+    stopAll();
+    view.section = key;
+    if (p.kind === 'vocab' || p.kind === 'kanji') {
+      const list = p.cardIds.map(cardById).filter(Boolean);
+      if (extra === 'table') return renderVocabLearn(p, key, 'table');
+      if (extra === 'mole') { roundShell(key, '🔨 Đập chuột', 'Luyện thêm · không tính ⭐'); return playGame('mole', key, list, p.kind === 'kanji', $('exercises'), null); }
+    }
+    if (p.kind === 'grammar') return renderGrammar(p, key, extra);
+    if (p.kind === 'topic' && extra === 'more') {
+      const t = itemById(p.ref);
+      roundShell(key, '🔁 Đề mới', t.title);
+      return playRound((window.MathGen ? window.MathGen.generate(t.id, 6) : []).map(x => Object.assign({ cat: t.id }, x)), { mode: 'review', again: () => openExtra(key, extra) });
+    }
+  }
+
+  // ---------- notebook of weak points, shop, collection ----------
+  function renderNotebook() {
+    stopAll();
+    const g = game();
+    const mine = GS.toFix(g, subjectId);
+    const groups = {};
+    mine.forEach(m => { (groups[m.cat] = groups[m.cat] || []).push(m); });
+    // How often each group was missed (all mistakes of this subject, fixed or not).
+    const hist = {};
+    Object.keys(g.mistakes).forEach(k => { const m = g.mistakes[k]; if (m.sub === subjectId) hist[m.cat] = (hist[m.cat] || 0) + m.n; });
+    const histRows = Object.entries(hist).sort((a, b) => b[1] - a[1]);
+    const max = histRows.length ? histRows[0][1] : 1;
+    $('lesson-main').innerHTML = back() + '<section class="card"><div class="card-head"><h2>📕 Sổ điểm yếu</h2><span class="muted small">' + esc(curriculum.title) + '</span></div>' +
+      '<div class="pet">' + window.Pet.svg(mine.length ? 'normal' : 'wow') + '<div class="bubble">' + (mine.length
+        ? 'Em có <b>' + mine.length + '</b> lỗi chưa sửa' + (g.repeats ? ', đã <b>tái phạm ' + g.repeats + ' lần</b>' : '') + '. Ôn theo từng nhóm để nhớ quy tắc nhé. Mỗi lỗi sửa đúng <b>+3🪙</b>, ôn ở đây không mất mạng.'
+        : '<b>完璧！</b> Không còn lỗi nào chưa sửa. Chơi tiếp để giữ phong độ nhé!') + '</div></div>' +
+      (mine.length ? '<div class="actions"><button type="button" class="btn" data-act="nb-all">📕 Ôn ' + Math.min(10, mine.length) + ' lỗi ngẫu nhiên</button></div>' : '') +
+      (histRows.length ? '<h3>📊 Em hay sai nhóm nào?</h3><div class="hist">' + histRows.map(([c, n]) =>
+        '<div class="hbar"><span>' + esc(catLabel(c)) + '</span><span class="t"><i style="width:' + (n / max * 100) + '%"></i></span><b>' + n + '</b></div>').join('') + '</div>' : '') +
+      Object.keys(groups).map(c => '<div class="nb-group"><div class="nb-head"><b>' + esc(catLabel(c)) + '</b> <span class="muted small">' + groups[c].length + ' lỗi</span>' +
+        '<button type="button" class="btn ghost small" data-nbcat="' + esc(c) + '">Ôn nhóm này</button></div>' +
+        (GS.catTip(c) ? '<p class="tip-line">💡 ' + esc(GS.catTip(c)) + '</p>' : '') +
+        '<ol class="nb-list">' + groups[c].slice(0, 8).map(m => '<li><span>' + esc(plainQ(m.ex)) + '</span><strong>' + esc(answerText(m.ex)) + '</strong><small class="muted"> · sai ' + m.n + ' lần</small></li>').join('') + '</ol></div>').join('') +
+      '</section>';
+    window.scrollTo(0, 0);
+  }
+  function reviewMistakes(cat) {
+    const g = game();
+    const mine = shuffle(GS.toFix(g, subjectId).filter(m => !cat || m.cat === cat)).slice(0, 10);
+    stopAll();
+    $('lesson-main').innerHTML = '<button type="button" class="btn ghost small back-btn" data-act="notebook">‹ Về Sổ điểm yếu</button><section class="card round-card"><div class="card-head"><h2>📕 Ôn lỗi' + (cat ? ' · ' + esc(catLabel(cat)) : '') + '</h2><span class="muted small">Không mất mạng · rửa mỗi lỗi +3🪙</span></div><div id="exercises"></div></section>';
+    playRound(mine.map(m => Object.assign({ cat: m.cat }, m.ex)), { mode: 'review', again: () => reviewMistakes(cat) });
+  }
+  function renderShop() {
+    stopAll();
+    const g = game();
+    $('lesson-main').innerHTML = back() + '<section class="card"><div class="card-head"><h2>🏪 Cửa hàng</h2><span class="pill">🪙 ' + g.coins + '</span></div>' +
+      '<div class="pet">' + window.Pet.svg('happy') + '<div class="bubble">いらっしゃいませ！ Xu có được khi trả lời đúng, rửa lỗi, nhận nhiệm vụ. <b>Lỗi tái phạm bị trừ 3 xu</b>, cẩn thận nhé!</div></div>' +
+      GS.SHOP.map(([id, icon, name, desc, price]) => '<div class="shop-item"><span class="e">' + icon + '</span><span class="sec-text"><strong>' + esc(name) + ' <span class="muted small">· đang có ' + (g.items[id] || 0) + '</span></strong><span>' + esc(desc) + '</span></span>' +
+        '<button type="button" class="btn small" data-buy="' + id + '"' + (g.coins < price ? ' disabled' : '') + '>' + price + '🪙</button></div>').join('') + '</section>';
+    window.scrollTo(0, 0);
+  }
+  function renderCollection() {
+    stopAll();
+    const g = game();
+    const have = new Set(g.col[subjectId] || []);
+    const byLesson = {};
+    cards.forEach(c => { (byLesson[c.tags[0]] = byLesson[c.tags[0]] || []).push(c); });
+    const total = cards.length;
+    $('lesson-main').innerHTML = back() + '<section class="card"><div class="card-head"><h2>📚 Bộ sưu tập</h2><span class="muted small">' + have.size + '/' + total + ' thẻ</span></div>' +
+      '<p class="muted small">Mỗi từ hoặc Kanji trả lời đúng lần đầu sẽ vào bộ sưu tập. Thẻ "？" là chưa thu được.</p>' +
+      lessonOrder().filter(l => byLesson[l]).map(l => '<h3>' + esc(l) + ' <span class="muted small">' + byLesson[l].filter(c => have.has(c.id)).length + '/' + byLesson[l].length + '</span></h3><div class="col-grid">' +
+        byLesson[l].map(c => have.has(c.id) ? '<div class="col-card got"><b class="jp">' + esc(Dr.plainWord(c.front)) + '</b><small>' + esc(String(c.back || '').split(' · ')[0]) + '</small></div>' : '<div class="col-card"><b>？</b></div>').join('') + '</div>').join('') +
+      '</section>';
+    window.scrollTo(0, 0);
+  }
+
+  // ---------- vocabulary & kanji ----------
   const prefs = () => store.load('sf.prefs', { furi: true });
   function rubyHtml(card) {
     if (prefs().furi === false) return esc(Dr.plainWord(card.front));
@@ -233,339 +469,225 @@
     store.save('sf.srs', states);
     store.save('sf.activity', window.Stats.logReview(store.load('sf.activity', {}), todayKey()));
   }
-  function lessonNumber(part) { const m = String(part.lesson || '').match(/\d+/); return m ? m[0] : ''; }
+  const sayOf = c => Dr.plainWord(c.reading || c.front).replace(/[（(][^）)]*[）)]/g, '');
+  const meaningOf = (c, isKanji) => (isKanji ? Dr.kanjiParts(c).meaning + (Dr.kanjiParts(c).hanviet ? ' · ' + Dr.kanjiParts(c).hanviet : '') : String(c.back || '').split(' · ')[0]);
 
-  function renderVocab(part, key, startMode) {
+  // Learn step: flip cards (with sound), or the look-up table. Seeing the last card (or
+  // "Mình đã xem hết") marks the step learned and opens the next one.
+  function renderVocabLearn(part, key, startView) {
+    stopAll();
+    view.section = key;
     const isKanji = part.kind === 'kanji';
-    const modes = isKanji ? KANJI_MODES : VOCAB_MODES;
-    const mode = startMode || 'cards';
-    // Switching mode leaves any game (and its obstacle window) behind.
-    closeOverlay();
-    handlers.obstacleEnd = null;
     const list = part.cardIds.map(cardById).filter(Boolean);
     const pool = cards.filter(c => isKanji ? c.tags.includes('Kanji') : !c.tags.includes('Kanji'));
-    const head =
-      back() + '<section class="card"><div class="card-head"><h2>' + (isKanji ? 'Kanji' : 'Từ vựng') + ' · ' + list.length + (isKanji ? ' chữ' : ' từ') + '</h2>' +
-      '<div class="foot-group">' +
-      '<button type="button" class="btn ghost small" data-furi="1">ふ Furigana: ' + (prefs().furi === false ? 'tắt' : 'bật') + '</button></div></div>' +
-      '<div class="chips mode-chips">' + modes.map(([k, v]) => '<span class="chip"><button type="button" data-vmode="' + k + '" aria-pressed="' + (k === mode) + '">' + esc(v) + '</button></span>').join('') + '</div>' +
-      '<div id="vbody"></div></section>';
-    $('lesson-main').innerHTML = head;
-    handlers.vmode = m => renderVocab(part, key, m);
-    handlers.furi = () => { const p = prefs(); p.furi = p.furi === false; store.save('sf.prefs', p); renderVocab(part, key, mode); };
-    const body = $('vbody');
-
-    /*
-     * Learn until known: words answered right are "known" for this section (saved, shared by all
-     * modes) and skipped; the ones missed are shuffled into the next round, again and again, until
-     * every word is known. "Học tất cả" starts over with the whole list at any moment.
-     */
-    const knownSet = () => new Set(((progress().known || {})[key]) || []);
-    const saveKnown = set => { const pr = progress(); pr.known = pr.known || {}; pr.known[key] = Array.from(set); saveProgress(pr); };
-    handlers.vocabAll = () => { saveKnown(new Set()); renderVocab(part, key, mode); };
-    const unit = isKanji ? ' chữ' : ' từ';
-    const roundBar = (round, unknownLeft) => {
-      const knownCount = list.filter(c => knownSet().has(c.id)).length;
-      return '<div class="round-bar"><span>Vòng <strong>' + round + '</strong> · còn <strong>' + unknownLeft + '</strong> chưa thuộc / ' + list.length + unit +
-        ' · đã thuộc ' + knownCount + '</span><button type="button" class="btn ghost small" data-act="vocab-all">↺ Học tất cả</button></div>';
-    };
-    const allKnown = () => {
-      if (!progress().done[key]) markDone(key);
-      saveStars(key, 3);
-      body.innerHTML = '<div class="summary">' + window.UI.emo('trophy', 'xl') + '<div class="big">' + list.length + '/' + list.length + '</div>' +
-        '<p>Bạn đã thuộc hết' + unit + ' của phần này. Muốn ôn lại từ đầu thì bấm "Học tất cả", hoặc thử một chế độ khác.</p>' +
-        '<div class="actions"><button type="button" class="btn" data-act="vocab-all">↺ Học tất cả</button></div></div>';
-      window.UI.celebrate();
-    };
-    const roundEnd = (round, right, total, missed) => {
-      body.innerHTML = roundBar(round, missed.length) + '<div class="summary"><div class="big">' + right + '/' + total + '</div>' +
-        '<p>Còn <strong>' + missed.length + '</strong>' + unit + ' chưa thuộc: ' + missed.map(c => esc(Dr.plainWord(c.front))).join('、') + '.<br>Trộn lại và học tiếp cho đến khi thuộc hết.</p>' +
-        '<div class="actions"><button type="button" class="btn" data-act="vocab-next">Học tiếp vòng ' + (round + 1) + ' (Enter)</button></div></div>';
-    };
-
-    if (mode === 'table') {
-      // Look-up table for when a word slips: today's words, the whole lesson, or the whole course.
-      let scope = 'today';
-      let query = '';
-      const drawTable = () => {
-        const base = scope === 'today' ? list : scope === 'lesson' ? pool.filter(c => c.tags[0] === part.lesson) : pool;
-        const q = K.normalize(query);
-        const rows = base.filter(c => !q || [c.front, c.reading, c.back].some(x => K.normalize(x).includes(q)));
-        body.innerHTML = '<div class="table-tools"><div class="chips">' + [['today', 'Hôm nay (' + list.length + ')'], ['lesson', 'Cả ' + esc(part.lesson)], ['all', 'Toàn giáo trình']].map(([k, v]) =>
-          '<span class="chip"><button type="button" data-scope="' + k + '" aria-pressed="' + (k === scope) + '">' + v + '</button></span>').join('') + '</div>' +
-          '<input id="table-search" class="answer" placeholder="Tìm theo chữ, cách đọc hoặc nghĩa" value="' + esc(query) + '"></div>' +
-          '<p class="muted small">' + rows.length + (isKanji ? ' chữ' : ' từ') + '</p><table class="vtable"><thead><tr><th>' + (isKanji ? 'Kanji' : 'Từ') + '</th><th>Cách đọc</th><th>Nghĩa</th>' + (isKanji ? '<th>Hán Việt</th>' : '') + '<th></th></tr></thead><tbody>' +
-          rows.map(c => { const k = Dr.kanjiParts(c); return '<tr><td class="jp">' + rubyHtml(c) + '</td><td class="muted">' + esc(c.reading) + '</td><td>' + esc(isKanji ? k.meaning : c.back) + '</td>' + (isKanji ? '<td>' + esc(k.hanviet) + '</td>' : '') +
-            '<td><button type="button" class="speak" data-speak="' + esc(c.reading || c.front) + '">🔊</button></td></tr>'; }).join('') + '</tbody></table>';
-        const box = $('table-search');
-        box.addEventListener('input', () => { query = box.value; const pos = box.selectionStart; drawTable(); const nb = $('table-search'); nb.focus(); nb.setSelectionRange(pos, pos); });
-      };
-      handlers.scope = sc => { scope = sc; drawTable(); };
-      return drawTable();
-    }
-
-    if (mode === 'cards') {
-      let i = 0;
-      let flipped = false;
-      let right = 0;
-      let round = 1;
-      let missed = [];
-      const kn = knownSet();
-      let queue = Dr.shuffle(list.filter(c => !kn.has(c.id)));
-      if (!queue.length) return allKnown();
-      const draw = () => {
-        const c = queue[i];
-        const k = Dr.kanjiParts(c);
-        body.innerHTML = roundBar(round, queue.length - i + missed.length) + '<div class="progress"><span style="width:' + (i / queue.length * 100) + '%"></span></div>' +
-          '<div class="flash"><div class="front' + (c.front.length > 12 ? ' long' : '') + '">' + (flipped ? rubyHtml(c) : esc(Dr.plainWord(c.front))) + '</div>' +
-          (flipped ? '<div class="back">' + esc(isKanji ? k.meaning : c.back) + '</div>' + (isKanji && k.hanviet ? '<div class="reading">' + esc(k.hanviet) + '</div>' : '') : '') +
-          '<button type="button" class="speak" data-speak="' + esc(c.reading || c.front) + '">🔊 Nghe</button></div>' +
-          '<div class="actions">' + (flipped
-            ? '<button type="button" class="btn bad" data-card="0">Chưa nhớ</button><button type="button" class="btn" data-card="1">Nhớ rồi</button>'
-            : '<button type="button" class="btn" data-card="flip">Lật thẻ</button>') + '</div>';
-      };
-      handlers.card = v => {
-        if (v === 'flip') { flipped = true; speak(queue[i].reading || queue[i].front); return draw(); }
-        const ok = v === '1';
-        recordAnswer(queue[i], ok);
-        if (ok) { right++; kn.add(queue[i].id); saveKnown(kn); } else missed.push(queue[i]);
-        i++;
-        flipped = false;
-        if (i >= queue.length) return missed.length ? roundEnd(round, right, queue.length, missed) : allKnown();
-        draw();
-      };
-      handlers.vocabNext = () => { round++; queue = Dr.shuffle(missed); missed = []; i = 0; right = 0; flipped = false; draw(); };
-      return draw();
-    }
-
-    if (mode === 'hide') {
-      // Grid like Hanasō: everything visible except the meaning (or reading); click a card to check yourself.
-      body.innerHTML = '<p class="muted small">Tự nhớ ' + (isKanji ? 'cách đọc' : 'nghĩa') + ' rồi bấm vào thẻ để kiểm tra.</p><div class="vgrid">' + list.map(c =>
-        '<button type="button" class="vcell" data-reveal="' + esc(c.id) + '"><span class="w">' + (isKanji ? esc(Dr.plainWord(c.front)) : rubyHtml(c)) + '</span>' +
-        '<span class="m" hidden>' + esc(isKanji ? (c.reading + ' · ' + c.back) : c.back) + '</span></button>').join('') + '</div>';
-      handlers.reveal = id => {
-        const cell = document.querySelector('[data-reveal="' + id + '"] .m');
-        if (cell) cell.hidden = false;
-        speak(cardById(id).reading || cardById(id).front);
-        if (!document.querySelector('.vcell .m[hidden]')) markDone(key);
-      };
-      return;
-    }
-
-    if (mode === 'match') {
-      const kn = knownSet();
-      let todo = Dr.shuffle(list.filter(c => !kn.has(c.id)));
-      if (!todo.length) return allKnown();
-      let round = 1;
-      let rounds = [];
-      let missedIds = new Set();
-      // Matching needs at least 3 pairs: borrow already-known words as fillers (not counted).
-      const buildRounds = () => {
-        rounds = [];
-        for (let i = 0; i < todo.length; i += 5) rounds.push(todo.slice(i, i + 5));
-        const last = rounds[rounds.length - 1];
-        const fillers = Dr.shuffle(list.filter(c => !todo.includes(c)));
-        while (last.length < 3 && fillers.length) last.push(fillers.pop());
-      };
-      buildRounds();
-      let r = 0;
-      let wrongTries = 0;
-      const drawRound = () => {
-        const set = Dr.matchSet(rounds[r], 5);
-        let picked = null;
-        let left = set.left.length;
-        body.innerHTML = roundBar(round, todo.length) + '<p class="muted small">Lượt ' + (r + 1) + '/' + rounds.length + ': bấm một từ rồi bấm nghĩa của nó.</p><div class="match">' +
-          '<div>' + set.left.map(x => '<button type="button" class="mcell" data-mleft="' + esc(x.id) + '">' + esc(x.text) + '</button>').join('') + '</div>' +
-          '<div>' + set.right.map(x => '<button type="button" class="mcell" data-mright="' + esc(x.id) + '">' + esc(x.text) + '</button>').join('') + '</div></div>';
-        handlers.mleft = (id, el) => { document.querySelectorAll('[data-mleft]').forEach(b => b.classList.remove('on')); el.classList.add('on'); picked = id; speak(cardById(id).reading || cardById(id).front); };
-        handlers.mright = (id, el) => {
-          if (!picked) return;
-          const l = document.querySelector('[data-mleft="' + picked + '"]');
-          if (picked === id) {
-            l.disabled = true; el.disabled = true; l.classList.add('right'); el.classList.add('right'); l.classList.remove('on');
-            recordAnswer(cardById(id), true);
-            picked = null;
-            if (--left === 0) {
-              r++;
-              if (r < rounds.length) { setTimeout(drawRound, 400); return; }
-              // Round over: words matched without a mistake are known, the others go round again.
-              todo.forEach(c => { if (!missedIds.has(c.id)) kn.add(c.id); });
-              saveKnown(kn);
-              const missed = todo.filter(c => missedIds.has(c.id));
-              setTimeout(() => (missed.length ? roundEnd(round, todo.length - missed.length, todo.length, missed) : allKnown()), 400);
-              handlers.vocabNext = () => { round++; todo = Dr.shuffle(missed); missedIds = new Set(); wrongTries = 0; r = 0; buildRounds(); drawRound(); };
-            }
-          } else {
-            wrongTries++;
-            el.classList.add('wrong');
-            setTimeout(() => el.classList.remove('wrong'), 500);
-            missedIds.add(picked);
-            recordAnswer(cardById(picked), false);
-          }
-        };
-      };
-      return drawRound();
-    }
-
-    if (GAME_MODES.some(([k]) => k === mode)) return playGame(mode, part, key, list, pool, isKanji, body);
-
-    // Question modes: choose / type / listen / meaning (kanji).
-    const kn = knownSet();
-    let queue = Dr.shuffle(list.filter(c => !kn.has(c.id)));
-    if (!queue.length) return allKnown();
-    let round = 1;
-    let missed = [];
+    let mode = startView || 'cards';
     let i = 0;
-    let right = 0;
-    let answered = false;
+    let order = list.slice();
+    let flipped = false;
+    const learned = () => { if (!stepPassed(key, 'learn')) { saveStep(key, 'learn', 0); toast('Đã mở bậc tiếp theo', 'Vào 🃏 Ghép thẻ để kiểm tra lại các ' + (isKanji ? 'chữ' : 'từ') + ' vừa học.'); } };
     const draw = () => {
-      const c = queue[i];
-      const k = Dr.kanjiParts(c);
-      let prompt = '';
-      let control = '';
-      if (mode === 'type') {
-        prompt = isKanji ? esc(Dr.plainWord(c.front)) + '<div class="muted small">Gõ cách đọc bằng hiragana</div>'
-          : esc(c.back) + '<div class="muted small">Gõ từ tiếng Nhật (hiragana hoặc kanji đều được)</div>';
-        control = '<input class="answer type-answer" id="type-answer" autocomplete="off"' + (answered ? ' disabled' : '') + '>' +
-          (answered ? '' : '<button type="button" class="btn small" data-typecheck="1">Kiểm tra</button>');
+      let body;
+      if (mode === 'cards') {
+        const c = order[i];
+        const k = Dr.kanjiParts(c);
+        if (i === order.length - 1) learned();
+        body = '<div class="flip' + (flipped ? ' on' : '') + '" data-card="flip"><div class="flip-in"><div class="face f"><div class="big jp">' + (isKanji ? esc(Dr.plainWord(c.front)) : rubyHtml(c)) + '</div><small class="muted">Chạm để lật</small></div>' +
+          '<div class="face b"><div class="vi">' + esc(isKanji ? k.meaning : c.back) + '</div>' + (isKanji && k.hanviet ? '<div class="reading">' + esc(k.hanviet) + '</div>' : '') + '<small class="jp">' + esc(c.reading || '') + '</small></div></div></div>' +
+          '<div class="flip-nav"><button type="button" class="btn ghost small" data-card="prev">←</button><span class="muted small">' + (i + 1) + '/' + order.length + '</span>' +
+          '<button type="button" class="btn ghost small" data-speak="' + esc(sayOf(c)) + '">🔊</button><button type="button" class="btn ghost small" data-card="shuffle">🔀</button><button type="button" class="btn small" data-card="next">→</button></div>';
       } else {
-        const kind = mode === 'listen' ? 'word' : mode === 'choose' ? (isKanji ? 'reading' : 'meaning') : 'meaning';
-        // The question is cached per card AND per mode: cards are shared between modes, so a
-        // question built for "listen" (word options) must never show up in "choose" (meanings).
-        const q = c._q && c._qmode === mode ? c._q : (c._qmode = mode, c._q = Dr.choice(c, pool, kind));
-        prompt = mode === 'listen' ? '<button type="button" class="speak big-speak" data-speak="' + esc(c.reading || c.front) + '">🔊 Nghe lại</button><div class="muted small">Chọn từ bạn vừa nghe</div>'
-          // Vocab: show furigana (the class has not learned these kanji yet; follows the ふ toggle).
-          // Kanji deck: keep the bare kanji, because reading it IS the question.
-          : (isKanji ? esc(Dr.plainWord(c.front)) : rubyHtml(c)) + (isKanji && mode === 'meaning' ? '<div class="muted small">Chọn nghĩa</div>' : '');
-        // Word options (vocabulary) get furigana too; meanings and readings are plain text.
-        const optionHtml = o => {
-          if (kind !== 'word' || isKanji) return esc(o);
-          const card = pool.find(x => Dr.plainWord(x.front) === o);
-          return card ? rubyHtml(card) : esc(o);
-        };
-        control = '<div class="options">' + q.options.map((o, n) =>
-          '<button type="button" data-opt="' + n + '" class="' + (answered && n === q.answer ? 'right' : answered && n === c._picked ? 'wrong' : '') + '"' + (answered ? ' disabled' : '') + '>' + optionHtml(o) + '</button>').join('') + '</div>';
+        body = '<table class="vtable"><thead><tr><th>' + (isKanji ? 'Kanji' : 'Từ') + '</th><th>Cách đọc</th><th>Nghĩa</th>' + (isKanji ? '<th>Hán Việt</th>' : '') + '<th></th></tr></thead><tbody>' +
+          list.map(c => { const k = Dr.kanjiParts(c); return '<tr><td class="jp">' + rubyHtml(c) + '</td><td class="muted">' + esc(c.reading) + '</td><td>' + esc(isKanji ? k.meaning : c.back) + '</td>' + (isKanji ? '<td>' + esc(k.hanviet) + '</td>' : '') +
+            '<td><button type="button" class="speak" data-speak="' + esc(sayOf(c)) + '">🔊</button></td></tr>'; }).join('') + '</tbody></table>' +
+          '<p class="muted small">Cần tra từ của cả bài hoặc cả giáo trình: ' + pool.length + (isKanji ? ' chữ' : ' từ') + ' có trong 📚 Bộ sưu tập và các bài trước.</p>';
       }
-      const reveal = answered ? '<p class="' + (c._ok ? 'ok' : 'no') + '">' + (c._ok ? '✓ Đúng' : '✗ Đáp án') + ': ' + rubyHtml(c) + ' (' + esc(c.reading || '') + ') · ' + esc(isKanji ? k.meaning + (k.hanviet ? ' · ' + k.hanviet : '') : c.back) + '</p>' +
-        '<div class="actions"><button type="button" class="btn" data-qnext="1">Câu tiếp (Enter)</button></div>' : '';
-      body.innerHTML = roundBar(round, queue.length - i + missed.length - (answered && c._ok ? 1 : 0)) + '<div class="progress"><span style="width:' + (i / queue.length * 100) + '%"></span></div>' +
-        '<p class="muted small">Câu ' + (i + 1) + '/' + queue.length + ' · đúng ' + right + '</p>' +
-        '<div class="flash"><div class="front long">' + prompt + '</div></div>' + control + reveal;
-      if (mode === 'listen' && !answered) speak(c.reading || c.front);
-      const inp = $('type-answer');
-      if (inp && !answered) inp.focus();
+      $('lesson-main').innerHTML = backToSection(key) + '<section class="card"><div class="card-head"><h2>📖 Học trước · ' + list.length + (isKanji ? ' chữ' : ' từ') + '</h2>' +
+        '<div class="foot-group"><button type="button" class="btn ghost small" data-furi="1">ふ ' + (prefs().furi === false ? 'tắt' : 'bật') + '</button></div></div>' +
+        '<div class="chips mode-chips"><span class="chip"><button type="button" data-vmode="cards" aria-pressed="' + (mode === 'cards') + '">Thẻ lật</button></span><span class="chip"><button type="button" data-vmode="table" aria-pressed="' + (mode === 'table') + '">Bảng tra</button></span></div>' +
+        body + '<div class="actions"><button type="button" class="btn" data-act="learned">Mình đã xem hết → ' + (isKanji ? '🃏 Ghép thẻ' : '🃏 Ghép thẻ') + '</button></div></section>';
     };
-    const settle = ok => {
-      const c = queue[i];
-      c._ok = ok;
-      answered = true;
-      if (ok) { right++; kn.add(c.id); saveKnown(kn); } else missed.push(c);
-      recordAnswer(c, ok);
-      speak(c.reading || c.front);
+    handlers.vmode = m => { mode = m; draw(); };
+    handlers.furi = () => { const p = prefs(); p.furi = p.furi === false; store.save('sf.prefs', p); draw(); };
+    handlers.card = v => {
+      if (v === 'flip') { flipped = !flipped; if (flipped) speak(sayOf(order[i])); return draw(); }
+      if (v === 'next') i = (i + 1) % order.length;
+      if (v === 'prev') i = (i - 1 + order.length) % order.length;
+      if (v === 'shuffle') { order = shuffle(order); i = 0; }
+      flipped = false;
       draw();
     };
-    queue.forEach(c => { delete c._q; delete c._qmode; delete c._picked; delete c._ok; });
-    if (mode === 'meaning' && isKanji) queue.forEach(c => { c._qmode = mode; c._q = Dr.choice(Object.assign({}, c, { back: Dr.kanjiParts(c).meaning }), pool.map(x => Object.assign({}, x, { back: Dr.kanjiParts(x).meaning })), 'meaning'); });
-    handlers.opt = n => { if (answered) return; const c = queue[i]; c._picked = n; settle(n === c._q.answer); };
-    handlers.typecheck = () => {
-      if (answered) return;
-      const c = queue[i];
-      const val = ($('type-answer') || {}).value || '';
-      const accept = isKanji ? Dr.typeAccept({ front: c.reading, reading: '' }) : Dr.typeAccept(c);
-      settle(K.checkText(val, accept));
-    };
-    handlers.qnext = () => {
-      queue.forEach(c => { if (c === queue[i]) { delete c._ok; } });
-      i++;
-      answered = false;
-      if (i >= queue.length) {
-        queue.forEach(c => { delete c._q; delete c._picked; });
-        return missed.length ? roundEnd(round, right, queue.length, missed) : allKnown();
-      }
-      draw();
-    };
-    handlers.vocabNext = () => {
-      round++;
-      queue = Dr.shuffle(missed);
-      missed = [];
-      i = 0; right = 0; answered = false;
-      queue.forEach(c => { delete c._q; delete c._qmode; delete c._picked; delete c._ok; });
-      if (mode === 'meaning' && isKanji) queue.forEach(c => { c._qmode = mode; c._q = Dr.choice(Object.assign({}, c, { back: Dr.kanjiParts(c).meaning }), pool.map(x => Object.assign({}, x, { back: Dr.kanjiParts(x).meaning })), 'meaning'); });
-      draw();
-    };
+    handlers.learned = () => { learned(); openStep(key, 'match'); };
     draw();
+    window.scrollTo(0, 0);
+  }
+
+  // Match step: every word of the section, 5 pairs per screen; stars from the mistakes made.
+  function renderMatch(part, key) {
+    roundShell(key, '🃏 Ghép thẻ', 'Bấm một ' + (part.kind === 'kanji' ? 'chữ' : 'từ') + ' rồi bấm nghĩa của nó');
+    const isKanji = part.kind === 'kanji';
+    const list = shuffle(part.cardIds.map(cardById).filter(Boolean));
+    const host = $('exercises');
+    const rounds = [];
+    for (let k = 0; k < list.length; k += 5) rounds.push(list.slice(k, k + 5));
+    if (rounds.length > 1 && rounds[rounds.length - 1].length < 3) rounds[rounds.length - 2].push(...rounds.pop());
+    let r = 0;
+    let wrong = 0;
+    const missed = [];
+    const drawRound = () => {
+      const set = rounds[r];
+      const L = shuffle(set);
+      const R = shuffle(set);
+      let picked = null;
+      let left = set.length;
+      host.innerHTML = '<div class="play-hud"><div class="play-bar"><span style="width:' + (r / rounds.length * 100) + '%"></span></div><div class="play-stats"><span class="count">Màn ' + (r + 1) + '/' + rounds.length + '</span><span class="count">Lỗi: ' + wrong + '</span></div></div>' +
+        '<div class="match"><div>' + L.map(c => '<button type="button" class="mcell jp" data-mleft="' + esc(c.id) + '">' + esc(isKanji ? Dr.plainWord(c.front) : inExercise(c)) + '</button>').join('') + '</div>' +
+        '<div>' + R.map(c => '<button type="button" class="mcell" data-mright="' + esc(c.id) + '">' + esc(meaningOf(c, isKanji)) + '</button>').join('') + '</div></div>';
+      handlers.mleft = (id, el) => { host.querySelectorAll('[data-mleft]').forEach(b => b.classList.remove('on')); el.classList.add('on'); picked = id; speak(sayOf(cardById(id))); };
+      handlers.mright = (id, el) => {
+        if (!picked) return;
+        const l = host.querySelector('[data-mleft="' + picked + '"]');
+        if (picked === id) {
+          l.disabled = true; el.disabled = true; l.classList.add('right'); el.classList.add('right'); l.classList.remove('on');
+          recordAnswer(cardById(id), true);
+          window.UI.sfx.pop();
+          const g = game();
+          if (GS.collect(g, subjectId, id)) { GS.questBump(g, todayKey(), 'col'); colPop(Dr.plainWord(cardById(id).front)); }
+          saveGame(g);
+          picked = null;
+          if (--left === 0) { r++; setTimeout(r < rounds.length ? drawRound : end, 450); }
+        } else {
+          wrong++;
+          el.classList.add('wrong');
+          setTimeout(() => el.classList.remove('wrong'), 500);
+          window.UI.sfx.bad();
+          const c = cardById(picked);
+          recordAnswer(c, false);
+          const q = { type: 'choice', q: (isKanji ? Dr.plainWord(c.front) : inExercise(c)) + ' nghĩa là:', options: [meaningOf(c, isKanji)], answer: 0, cardId: c.id, kanji: isKanji };
+          if (!missed.some(x => x.cardId === c.id)) missed.push(q);
+        }
+      };
+    };
+    const end = () => {
+      const stars = wrong <= 1 ? 3 : wrong <= 4 ? 2 : 1;
+      saveStep(key, 'match', stars, 0);
+      const g = game();
+      GS.questBump(g, todayKey(), 'game');
+      saveGame(g);
+      resultScreen(host, { stars, title: 'Ghép xong ' + list.length + (isKanji ? ' chữ' : ' từ') + '!', stats: [[String(wrong), 'lần ghép nhầm'], [String(rounds.length), 'màn']], coins: 0, missed: [], sec: key, step: 'match' });
+      handlers.playAgain = () => renderMatch(part, key);
+    };
+    drawRound();
   }
 
   /*
-   * Arcade games on the section's words (games.js). Vocabulary: the Vietnamese meaning is shown,
-   * hit the Japanese word (written as in exercises: kana unless it is a required kanji). Kanji: the
-   * meaning · Hán Việt is shown, hit the kanji. Rain: the Japanese falls, press its meaning.
-   * A missed word comes back 2–3 questions later; 5 misses pause the game to look at those words.
+   * Arcade game step (games.js). Vocabulary: the meaning is shown, hit the Japanese word (kana
+   * unless it is a required kanji). Kanji: meaning · Hán Việt shown, hit the kanji. Rain: the
+   * Japanese falls, press its meaning. A miss comes back 2–3 questions later and goes into the
+   * notebook; right answers give coins (×2 in fever) and fill the collection.
    */
-  function playGame(mode, part, key, list, pool, isKanji, body) {
+  function playGame(mode, key, list, isKanji, host, step) {
     const jp = c => (isKanji ? Dr.plainWord(c.front) : inExercise(c));
-    const vi = c => (isKanji ? (Dr.kanjiParts(c).meaning + (Dr.kanjiParts(c).hanviet ? ' · ' + Dr.kanjiParts(c).hanviet : '')) : String(c.back || '').split(' · ')[0]);
-    const say = c => Dr.plainWord(c.reading || c.front).replace(/[（(][^）)]*[）)]/g, '');
+    const vi = c => meaningOf(c, isKanji);
     const asJp = c => Object.assign({}, c, { front: jp(c) });
+    const pool = cards.filter(c => isKanji ? c.tags.includes('Kanji') : !c.tags.includes('Kanji'));
     const jpPool = pool.map(asJp);
-    const goal = Math.max(10, Math.min(25, list.length + 5));
+    const goal = Math.max(10, Math.min(20, list.length + 4));
     let order = [];
-    let due = [];
+    const due = [];
     let asked = 0;
-    let errs = [];
-    let paused = false;
+    let combo = 0;
+    let coins = 0;
+    const missed = [];
     const nextCard = () => {
       asked++;
       const d = due.findIndex(x => x.at <= asked);
       if (d >= 0) return due.splice(d, 1)[0].card;
-      if (!order.length) order = Dr.shuffle(list);
+      if (!order.length) order = shuffle(list);
       return order.shift();
     };
-    const question = c => {
-      const q = Dr.choice(asJp(c), jpPool, 'word');
-      return { id: c.id, card: c, prompt: vi(c), right: jp(c), options: q.options, say: say(c) };
-    };
-    const gameKey = key + ':' + mode;
-    const best = () => ((progress().games || {})[gameKey]) || 0;
-    body.innerHTML = '<p class="muted small">Đạt ' + goal + ' câu đúng để qua màn. Kỷ lục: ' + best() + ' điểm.</p><div id="game-host" class="game-host"></div>';
-    const host = $('game-host');
-    let score = 0;
-    let combo = 0;
+    const question = c => { const q = Dr.choice(asJp(c), jpPool, 'word'); return { id: c.id, card: c, prompt: vi(c), right: jp(c), options: q.options, say: sayOf(c) }; };
+    const asEx = c => ({ type: 'choice', q: '「' + vi(c) + '」 tiếng Nhật là:', options: [jp(c)], answer: 0, cardId: c.id, kanji: isKanji });
     const onResult = (item, ok) => {
       const c = item.card || cardById(item.id);
+      const g = game();
+      const day = todayKey();
       if (c) recordAnswer(c, ok);
-      if (ok) { combo++; score += 10 + Math.min(combo, 10); addGame({ score: 10 + Math.min(combo, 10) }); return; }
-      combo = 0;
-      if (c) { due.push({ card: c, at: asked + 2 + Math.floor(Math.random() * 2) }); if (!errs.includes(c)) errs.push(c); }
-      if (errs.length >= 5) {
-        paused = true;
-        const five = errs.splice(0, 5);
-        addGame({ obstacles: 1 });
-        window.UI.sfx.rock();
-        overlay('<div class="wall"></div><h2>Chướng ngại vật!</h2><p>Bạn đã sai 5 từ. Đọc to từng từ dưới đây, chúng sẽ quay lại ngay trong màn.</p>' +
-          '<ol class="ob-list">' + five.map(x => '<li><span class="jp">' + esc(jp(x)) + '</span><strong>' + esc(vi(x)) + '</strong></li>').join('') + '</ol>' +
-          '<div class="actions"><button type="button" class="btn" data-act="obstacle-end">Tôi nhớ rồi, chơi tiếp! (Enter)</button></div>');
-        five.forEach((x, k) => setTimeout(() => speak(say(x)), k * 1100));
-        handlers.obstacleEnd = () => { closeOverlay(); addGame({ fixed: five.length }); paused = false; handlers.obstacleEnd = null; };
+      if (ok) {
+        combo++;
+        const fever = combo >= GS.FEVER_AT;
+        const redeemed = c ? GS.markRight(g, asEx(c)) : false;
+        const got = GS.coinsForRight(fever, redeemed);
+        coins += got; g.coins += got; g.xp += GS.xpForRight(combo);
+        GS.questBump(g, day, 'ok');
+        GS.questMax(g, day, 'combo', combo);
+        if (redeemed) GS.questBump(g, day, 'fix');
+        if (step === 'balloon') GS.questBump(g, day, 'balloon');
+        if (c && GS.collect(g, subjectId, c.id)) { GS.questBump(g, day, 'col'); colPop(jp(c)); }
+      } else {
+        combo = 0;
+        if (c) {
+          GS.markWrong(g, asEx(c), isKanji ? 'kanji' : 'vocab', subjectId);
+          due.push({ card: c, at: asked + 2 + Math.floor(Math.random() * 2) });
+          if (!missed.some(x => x.cardId === c.id)) missed.push(asEx(c));
+        }
       }
+      saveGame(g);
     };
-    const onEnd = r => {
-      const total = r.right + r.wrong;
-      const stars = starsFor(r.right, total);
-      const pr = progress();
-      pr.games = pr.games || {};
-      pr.games[gameKey] = Math.max(pr.games[gameKey] || 0, score);
-      saveProgress(pr);
-      window.UI.sfx.win();
-      host.innerHTML = '<div class="level-end">' + window.UI.emo(stars === 3 ? 'trophy' : 'star', 'xl') + '<h3>Qua màn ' + esc(window.Games.names[mode]) + '!</h3>' + starHtml(stars) +
-        '<div class="end-stats"><div><b>' + r.right + '/' + total + '</b><span>trúng</span></div><div><b>' + score + '</b><span>điểm' + (score >= best() ? ' · kỷ lục' : '') + '</span></div><div><b>x' + r.combo + '</b><span>combo dài nhất</span></div></div>' +
-        '<div class="actions"><button type="button" class="btn ghost" data-vmode="' + mode + '">↺ Chơi lại</button><button type="button" class="btn" data-act="home">Về bản đồ ›</button></div></div>';
-      window.UI.celebrate();
+    const onEnd = res => {
+      const total = res.right + res.wrong;
+      const stars = GS.roundStars('game', { ok: res.right, total });
+      if (step) {
+        saveStep(key, step, stars, res.right);
+        if (stars > 0) { const g = game(); GS.questBump(g, todayKey(), 'game'); saveGame(g); }
+      }
+      resultScreen(host, { stars: step ? stars : Math.max(1, stars), title: window.Games.names[mode] + (stars ? ': qua màn!' : ': chưa qua'), stats: [[res.right + '/' + total, 'trúng'], ['x' + res.combo, 'combo dài nhất']],
+        coins, missed, sec: step ? key : null, step, note: stars ? '' : 'Cần trúng ít nhất 60% để qua màn.' });
+      handlers.playAgain = () => (step ? openStep(key, step) : openExtra(key, mode));
     };
-    const opts = { goal, onResult, onEnd, speak, paused: () => paused };
-    if (mode === 'rain') opts.items = list.map(c => ({ id: c.id, card: c, jp: jp(c), vi: vi(c), say: say(c) }));
+    const opts = { goal, onResult, onEnd, speak };
+    if (mode === 'rain') opts.items = list.map(c => ({ id: c.id, card: c, jp: jp(c), vi: vi(c), say: sayOf(c) }));
     else opts.next = () => question(nextCard());
-    window.Games.run(mode, host, opts);
+    host.innerHTML = '<div id="game-host" class="game-host"></div>';
+    window.Games.run(mode === 'rain' ? 'rain' : mode, $('game-host'), opts);
+  }
+
+  /*
+   * Questions on a list of words for practice and speed rounds, rotating four kinds: meaning →
+   * choose, word ← meaning, listen → meaning, meaning → type the word (kanji: reading, meaning,
+   * reading, type the reading). Words are written as in exercises (kana unless required kanji).
+   */
+  function vocabQs(list, isKanji, n) {
+    const pool = cards.filter(c => isKanji ? c.tags.includes('Kanji') : !c.tags.includes('Kanji'));
+    const out = [];
+    let order = shuffle(list);
+    for (let k = 0; out.length < n && list.length; k++) {
+      if (k && k % order.length === 0) order = shuffle(list);
+      const c = order[k % order.length];
+      const q = vocabQ(c, pool, isKanji, k % 4);
+      if (q) out.push(q);
+    }
+    return out;
+  }
+  function vocabQ(c, pool, isKanji, kind) {
+    const base = { cardId: c.id, kanji: isKanji, say: sayOf(c) };
+    if (isKanji) {
+      const word = Dr.plainWord(c.front);
+      if (kind === 1) {
+        const q = Dr.choice(Object.assign({}, c, { back: Dr.kanjiParts(c).meaning }), pool.map(x => Object.assign({}, x, { back: Dr.kanjiParts(x).meaning })), 'meaning');
+        return Object.assign({ type: 'choice', q: word + ' nghĩa là:', options: q.options, answer: q.answer }, base);
+      }
+      if (kind === 3) return Object.assign({ type: 'text', q: word + ' → gõ cách đọc (hiragana)', accept: Dr.typeAccept({ front: c.reading, reading: '' }) }, base);
+
+      const q = Dr.choice(c, pool, 'reading');
+      return Object.assign({ type: 'choice', q: word + ' đọc là:', options: q.options, answer: q.answer }, base);
+    }
+    const asKana = x => Object.assign({}, x, { front: inExercise(x) });
+    if (kind === 0) { const q = Dr.choice(c, pool, 'meaning'); return Object.assign({ type: 'choice', q: inExercise(c) + ' nghĩa là:', options: q.options, answer: q.answer }, base); }
+    if (kind === 1) { const q = Dr.choice(asKana(c), pool.map(asKana), 'word'); return Object.assign({ type: 'choice', q: '「' + meaningOf(c) + '」 tiếng Nhật là:', options: q.options, answer: q.answer }, base); }
+    if (kind === 2) { const q = Dr.choice(c, pool, 'meaning'); return Object.assign({ type: 'listen', audio: sayOf(c), q: 'Nghe và chọn nghĩa', options: q.options, answer: q.answer }, base); }
+    // The answer shown first is written as in exercises (kana unless a required kanji).
+    const shown = inExercise(c);
+    return Object.assign({ type: 'text', q: '「' + meaningOf(c) + '」 → gõ tiếng Nhật', accept: [shown].concat(Dr.typeAccept(c).filter(x => x !== shown)) }, base);
   }
 
   // ---------- exercises (grammar cloze/choice, math number/choice) ----------
@@ -583,7 +705,7 @@
         '<button type="button" data-ex="' + idx + '" data-choice="' + k + '" class="' +
         (done && k === ex.answer ? 'right' : done && k === st.picked ? 'wrong' : '') + '"' + (done ? ' disabled' : '') + '>' + esc(o) + '</button>').join('') + '</div>';
     } else {
-      body = '<p class="ex-q">' + esc(ex.q) + '</p><input class="answer" data-ex="' + idx + '" placeholder="Nhập đáp số (vd 1/6 hoặc 0.25)" ' + (done ? 'disabled ' : '') + 'value="' + esc(st.value || '') + '" autocomplete="off">';
+      body = '<p class="ex-q">' + esc(ex.q) + '</p><input class="answer" data-ex="' + idx + '" placeholder="' + (ex.type === 'text' ? 'Gõ hiragana (hoặc kanji)' : 'Nhập đáp số (vd 1/6 hoặc 0.25)') + '" ' + (done ? 'disabled ' : '') + 'value="' + esc(st.value || '') + '" autocomplete="off">';
     }
     let feedback = '';
     if (done) {
@@ -641,167 +763,244 @@
   }
 
   /*
-   * Play engine: exercises are played like a game level, ONE question at a time.
-   *   - progress bar, score (+10, more with a combo), Combo xN from 3 right in a row, sounds
-   *   - right: praise and the next question comes by itself; wrong: the card shakes, the answer
-   *     and explanation stay until Enter / "Tiếp tục"
-   *   - practice: a missed question comes back 2–3 questions later; 5 misses = an obstacle:
-   *     review those 5, then answer all of them right to break the rocks and go on
-   *   - exam (opts.exam, the end-of-session test): a miss goes to the end of the queue and must be
-   *     cleared too; the score is what was right at the FIRST try
-   * Every miss is saved in the day's mistake bank (it comes back on the summit test).
-   * onAllDone(states): states[i].result = right at the first try. opts.key saves the stars (1–3).
+   * Round engine: one question at a time, like a game level. Modes:
+   *   prac    10 questions, 3 ❤️. A miss costs 1 ❤️; a REPEAT miss (the question is already in
+   *           the mistake notebook, from any day) costs 2 ❤️ and 3 🪙. Out of ❤️ = lost (0 ★).
+   *   chase   like prac, but each question has a time limit and the oni closes in as it runs.
+   *   speed   as many right answers as possible in N seconds; a repeat miss costs 8 s.
+   *   boss    the end-of-session test: one boss HP per question, a miss goes back to the end of
+   *           the queue, combo ≥ 3 = critical hit, timer; the score is right at the FIRST try.
+   *   mock    like the real exam: no feedback until the end, scored /10.
+   *   review  the notebook: no ❤️, every fixed mistake +3 🪙.
+   * Everywhere: combo, FEVER from 5 in a row (🪙 ×2), a warning on questions missed before, the
+   * shop items (🧧 +1 ❤️, 💡 remove two wrong options, ⏱️ +15 s), every miss saved in the notebook.
+   * opts: { mode, sec, step, title, seconds, thresholds, onFinish({ stars, first, r }) }
    */
   const PRAISE = ['Chính xác!', 'Tuyệt!', 'Giỏi quá!', 'Đúng rồi!', 'Chuẩn luôn!', 'Quá đỉnh!'];
-  function gameStats() { return store.load('sf.game', { score: 0, obstacles: 0, fixed: 0 }); }
-  function addGame(patch) { const g = gameStats(); Object.keys(patch).forEach(k => { g[k] = (g[k] || 0) + patch[k]; }); store.save('sf.game', g); return g; }
-  function bankMiss(ex) {
-    const p = progress();
-    p.bank = p.bank || [];
-    if (!p.bank.some(x => x.q === ex.q && x.type === ex.type) && p.bank.length < 60) { p.bank.push(ex); saveProgress(p); }
+  const PLAY_HANDLERS = ['check', 'choice', 'keyChoice', 'focusNext', 'diag', 'playNext', 'playAgain', 'stopPlay', 'useItem'];
+  const plainQ = ex => String(ex.type === 'listen' ? '🔊 ' + (ex.audio || '') : ex.q || '').replace(/\{[^}]*\}/g, '＿＿');
+  const fmtSec = s => Math.floor(s / 60) + ':' + String(Math.max(0, Math.floor(s % 60))).padStart(2, '0');
+  function catOf(ex) { return GS.categoryOf(ex); }
+  function catLabel(cat) { return GS.catName(cat, id => titleOf(id)); }
+  // A small "+1 to the collection" pop.
+  function colPop(text) {
+    let el = $('col-pop');
+    if (!el) { el = document.createElement('div'); el.id = 'col-pop'; el.className = 'col-pop'; document.body.appendChild(el); }
+    el.innerHTML = '📚 Sưu tập +1 <b class="jp">' + esc(text) + '</b>';
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
   }
-  function starsFor(right, total) { const r = total ? right / total : 0; return r >= 0.9 ? 3 : r >= 0.7 ? 2 : 1; }
-  function saveStars(key, n) { const p = progress(); p.stars = p.stars || {}; if (!(p.stars[key] >= n)) { p.stars[key] = n; saveProgress(p); } }
-  const starHtml = n => '<span class="stars">' + '★'.repeat(n) + '<span class="off">' + '★'.repeat(3 - n) + '</span></span>';
-  const plainQ = ex => String(ex.q || '').replace(/\{[^}]*\}/g, '＿＿');
+  // Day bonus (first finished round of the day) and the streak.
+  function dayBonus(g) { return GS.addDay(g, todayKey()) ? 10 : 0; }
 
-  // Overlay (obstacle, level end) on top of the lesson.
-  function overlay(html) {
-    let ov = $('play-ov');
-    if (!ov) { ov = document.createElement('div'); ov.id = 'play-ov'; ov.className = 'play-ov'; document.body.appendChild(ov); }
-    ov.innerHTML = '<div class="play-ov-box">' + html + '</div>';
-    ov.hidden = false;
-    return ov.querySelector('.play-ov-box');
+  /*
+   * Result screen shared by rounds, games and matching: the buddy, stars, stats, what was missed
+   * (with the right answer), and where to go next.
+   */
+  function resultScreen(host, o) {
+    const g = game();
+    const bonus = o.stars >= 0 ? dayBonus(g) : 0;
+    if (bonus) { g.coins += bonus; o.coins = (o.coins || 0) + bonus; }
+    saveGame(g);
+    const ladder = o.sec ? ladderOf((secOf(o.sec) || {}).part ? secOf(o.sec).part.kind : '') : null;
+    const nextStep = ladder && o.step ? ladder[ladder.indexOf(o.step) + 1] : null;
+    host.innerHTML = '<div class="level-end">' +
+      '<div class="pet big">' + window.Pet.svg(window.Pet.moodFor(o.stars)) + '<div class="bubble">' + window.Pet.resultLine(o.stars, o.note) + '</div></div>' +
+      '<h3>' + esc(o.title) + '</h3>' +
+      '<div class="bigstars">' + [0, 1, 2].map(k => '<span class="' + (k < o.stars ? 'on' : '') + '" style="animation-delay:' + (0.15 + k * 0.2) + 's">★</span>').join('') + '</div>' +
+      '<div class="end-stats">' + o.stats.map(([v, l]) => '<div><b>' + esc(v) + '</b><span>' + esc(l) + '</span></div>').join('') +
+      '<div><b>🪙 ' + (o.coins >= 0 ? '+' : '') + (o.coins || 0) + '</b><span>xu' + (bonus ? ' (có +10 thưởng ngày)' : '') + '</span></div></div>' +
+      (o.missed && o.missed.length ? '<details class="missed" open><summary>Câu đã sai (' + o.missed.length + ') · đã vào 📕 Sổ điểm yếu</summary><ol>' +
+        o.missed.slice(0, 20).map(ex => '<li><span>' + esc(plainQ(ex)) + '</span><strong>' + esc(answerText(ex)) + '</strong></li>').join('') + '</ol></details>' : '') +
+      '<div class="actions">' +
+        '<button type="button" class="btn ghost" data-act="play-again">↺ Chơi lại</button>' +
+        (nextStep && o.stars > 0 ? '<button type="button" class="btn" data-step="' + nextStep + '" data-sec="' + o.sec + '">Bậc tiếp: ' + esc(STEP_INFO[nextStep][1]) + ' ›</button>' : '') +
+        (o.sec && ladder ? '<button type="button" class="btn ghost" data-sec-open="' + o.sec + '">‹ Về phần học</button>' : '') +
+        '<button type="button" class="btn' + (nextStep && o.stars > 0 ? ' ghost' : '') + '" data-act="home">Về bản đồ</button>' +
+      '</div></div>';
+    if (o.stars > 0) { window.UI.sfx.win(); window.UI.celebrate(); } else window.UI.sfx.bad();
+    window.scrollTo(0, 0);
   }
-  function closeOverlay() { const ov = $('play-ov'); if (ov) { ov.hidden = true; ov.innerHTML = ''; } }
 
-  const PLAY_HANDLERS = ['check', 'choice', 'keyChoice', 'focusNext', 'diag', 'playNext', 'playAgain', 'obstacleGo', 'obstacleEnd', 'stopPlay'];
-  function exerciseBlock(list, onAllDone, opts) {
-    opts = opts || {};
-    const host = opts.host || $('exercises');
-    const states = list.map(() => ({}));
+  function playRound(list, opts) {
+    const mode = opts.mode;
+    const host = $('exercises');
+    const finite = mode === 'prac' || mode === 'chase';
+    const r = { hearts: finite ? 3 : Infinity, maxHearts: 3, wrong: 0, ok: 0, served: 0, combo: 0, best: 0, coins: 0, xp: 0, fever: false,
+      redeemed: 0, repeats: 0, crit: 0, missed: [], left: opts.seconds || 0, usedHeart: false };
+    const first = list.map(() => undefined);
     const cleared = new Set();
-    let queue = list.map((_, i) => i);
+    let queue = list.map((_, k) => k);
     let cur = null;
-    let combo = 0;
-    let bestCombo = 0;
-    let score = 0;
-    let errs = [];
-    let waiting = false; // answered wrong, waiting for "Tiếp tục"
-    let advance = null;
     let over = false;
-    if (!list.length) { if (onAllDone) onAllDone(states); return states; }
+    let waiting = false;
+    let advance = null;
+    let tick = null;
+    let qTimer = null;
+    if (!list.length) { host.innerHTML = '<p class="muted">Chưa có câu hỏi cho phần này.</p>'; return; }
 
+    const hpLeft = () => list.length - cleared.size;
     const hud = () => {
-      const pct = Math.round(cleared.size / list.length * 100);
-      const right = opts.sub ? '<span class="rocks">' + list.map((_, k) => '<i class="rock' + (k < cleared.size ? ' gone' : '') + '"></i>').join('') + '</span>'
-        : (combo >= 3 ? '<span class="combo">Combo x' + combo + '</span>' : '') + '<span class="score">⭐ ' + score + '</span>' +
-          (opts.exam ? '' : '<span class="err-dots" title="Sai 5 lần sẽ gặp chướng ngại">Lỗi ' + [0, 1, 2, 3, 4].map(k => '<i class="' + (k < errs.length ? 'f' : '') + '"></i>').join('') + '</span>');
-      return '<div class="play-hud"><div class="play-bar"><span style="width:' + pct + '%"></span></div>' +
-        '<div class="play-stats"><span class="count">' + cleared.size + '/' + list.length + '</span>' + right + '</div></div>';
+      const g = game();
+      const hearts = finite ? '<span class="hearts" title="Mạng">' + '❤️'.repeat(Math.max(0, r.hearts)) + '🤍'.repeat(Math.max(0, r.maxHearts - r.hearts)) + '</span>' : '';
+      let left;
+      let pct;
+      if (mode === 'speed') { left = '<span class="timer" id="round-time">⏱ ' + fmtSec(r.left) + '</span><span class="count">✅ ' + r.ok + '</span>'; pct = r.left / (opts.seconds || 90) * 100; }
+      else if (mode === 'boss') { left = '<span class="timer" id="round-time">⏱ ' + fmtSec(r.left) + '</span>'; pct = cleared.size / list.length * 100; }
+      else { left = '<span class="count">Câu ' + Math.min(r.served, list.length) + '/' + list.length + '</span>'; pct = (r.served - 1) / list.length * 100; }
+      const badge = r.fever ? '<span class="combo fever">🔥 FEVER ×' + r.combo + '</span>' : r.combo >= 3 ? '<span class="combo">Combo x' + r.combo + '</span>' : '';
+      const items = mode === 'mock' ? '' : '<span class="items">' +
+        (cur && list[cur.idx].options && cur.st.result === undefined ? '<button type="button" class="item-btn" data-item="hint" title="Loại 2 đáp án sai"' + (g.items.hint ? '' : ' disabled') + '>💡' + g.items.hint + '</button>' : '') +
+        (finite && !r.usedHeart ? '<button type="button" class="item-btn" data-item="heart" title="+1 mạng"' + (g.items.heart ? '' : ' disabled') + '>🧧' + g.items.heart + '</button>' : '') +
+        (mode === 'speed' ? '<button type="button" class="item-btn" data-item="clock" title="+15 giây"' + (g.items.clock ? '' : ' disabled') + '>⏱️' + g.items.clock + '</button>' : '') + '</span>';
+      const boss = mode === 'boss' ? '<div class="boss"><span class="boss-face' + (cur && cur.hit ? ' hit' : '') + '">👹</span><div class="boss-hp"><span style="width:' + (hpLeft() / list.length * 100) + '%"></span></div><b>' + hpLeft() + '/' + list.length + ' HP</b></div>' : '';
+      const chase = mode === 'chase' ? '<div class="chase-track"><span class="flag">🏁</span><span class="runner">🏃</span><span class="oni" id="oni">👹</span></div>' : '';
+      return '<div class="play-hud"><div class="play-bar' + (mode === 'speed' ? ' time' : '') + '"><span style="width:' + Math.max(0, Math.min(100, pct)) + '%"></span></div>' +
+        '<div class="play-stats">' + hearts + left + badge + '<span class="coins">🪙 ' + (r.coins >= 0 ? '+' : '') + r.coins + '</span>' + items + '</div></div>' + boss + chase;
     };
-    const draw = (shake) => {
+    const draw = shake => {
       const ex = list[cur.idx];
       const st = cur.st;
+      const pri = mode === 'mock' ? null : GS.prior(game(), ex);
+      const warn = pri && st.result === undefined ? '<div class="warn-prior">⚠️ Câu này em từng sai ' + pri.n + ' lần. ' +
+        (finite ? 'Sai nữa: <b>mất 2 ❤️, −3🪙</b> · Đúng: <b>+3🪙</b>' : mode === 'speed' ? 'Sai nữa: <b>−8 giây</b> · Đúng: +3🪙' : 'Đúng: <b>+3🪙</b> rửa lỗi') + '</div>' : '';
       let after = '';
-      if (st.result === true) after = '<p class="praise">' + esc(cur.praise) + (combo >= 3 ? ' · Combo x' + combo : '') + '</p>';
-      if (st.result === false) after = '<div class="actions"><button type="button" class="btn" data-act="play-next">Tiếp tục (Enter)</button></div>';
+      if (mode !== 'mock') {
+        if (st.result === true) after = '<p class="praise">' + esc(cur.praise) + (cur.redeemed ? ' · 🧹 Rửa lỗi +3🪙' : '') + (cur.crit ? ' · 💥 Chí mạng!' : '') + '</p>';
+        if (st.result === false) after = (cur.timeout ? '<p class="no">⏰ Hết giờ!</p>' : '') + (cur.repeat ? '<p class="no">⚠️ Lỗi tái phạm</p>' : '') +
+          (mode === 'speed' ? '' : '<div class="actions"><button type="button" class="btn" data-act="play-next">Tiếp tục (Enter)</button></div>');
+      }
+      const shown = mode === 'mock' ? {} : st;
       host.innerHTML = hud() + '<div class="play-card' + (shake ? ' shake' : '') + (st.result === true ? ' good' : '') + '">' +
-        (cur.retry ? '<span class="retry-tag">Làm lại câu đã sai</span>' : '') +
-        exerciseHtml(ex, cur.idx, st).replace('<p class="ok">✓ Đúng</p>', '') + after + '</div>';
-      const prog = $('ex-progress');
-      if (prog && !opts.sub) prog.textContent = cleared.size + '/' + list.length + ' câu';
+        '<span class="cat-tag">' + esc(catLabel(catOf(ex))) + '</span>' + warn +
+        exerciseHtml(ex, cur.idx, shown).replace('<p class="ok">✓ Đúng</p>', '') + after + '</div>';
+      (cur.hidden || []).forEach(k => { const b = host.querySelector('[data-choice="' + k + '"]'); if (b) { b.disabled = true; b.classList.add('out'); } });
       if (st.result === undefined) { const inp = host.querySelector('input:not([disabled])'); if (inp) inp.focus(); else if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
+      if (ex.type === 'listen' && st.result === undefined && !cur.spoken) { cur.spoken = true; speak(ex.audio); }
     };
     const sayAnswer = ex => {
       if (ex.say) return speak(ex.say);
       if (ex.type === 'cloze') { const c = K.parseCloze(ex.q); speak(c.parts.map((t, b) => t + (c.blanks[b] ? c.blanks[b][0] : '')).join('')); }
     };
-    const settle = ok => {
+    const settle = (ok, timeout) => {
+      clearInterval(qTimer);
       const idx = cur.idx;
-      if (states[idx].result === undefined) states[idx].result = ok;
-      sayAnswer(list[idx]);
-      if (ok) {
-        cleared.add(idx);
-        combo++;
-        bestCombo = Math.max(bestCombo, combo);
-        const pts = 10 + Math.min(combo, 10);
-        score += pts;
-        if (!opts.sub) addGame({ score: pts });
-        if (cur.retry && !opts.sub) addGame({ fixed: 1 });
-        if (combo >= 3) window.UI.sfx.combo(combo); else window.UI.sfx.good();
-        cur.praise = PRAISE[Math.floor(Math.random() * PRAISE.length)];
-        draw(false);
-        advance = setTimeout(next, 750);
-      } else {
-        combo = 0;
-        window.UI.sfx.bad();
-        if (!opts.sub) bankMiss(list[idx]);
-        // Practice: comes back 2–3 questions later. Exam / obstacle: at the end of the queue.
-        if (opts.exam || opts.sub) queue.push(idx); else queue.splice(Math.min(queue.length, 2 + Math.floor(Math.random() * 2)), 0, idx);
-        if (!opts.exam && !opts.sub && !errs.includes(idx)) errs.push(idx);
-        waiting = true;
-        draw(true);
+      const ex = list[idx];
+      const g = game();
+      const day = todayKey();
+      if (first[idx] === undefined) first[idx] = ok;
+      const card = ex.cardId ? cardById(ex.cardId) : null;
+      if (card) recordAnswer(card, ok);
+      if (mode === 'mock') {
+        if (ok) { r.ok++; GS.markRight(g, ex); } else { r.wrong++; GS.markWrong(g, ex, catOf(ex), subjectId); r.missed.push(ex); }
+        saveGame(g);
+        cur.st.result = ok;
+        advance = setTimeout(next, 120);
+        return;
       }
+      if (ok) {
+        const redeemed = GS.markRight(g, ex);
+        r.ok++;
+        r.combo++;
+        r.best = Math.max(r.best, r.combo);
+        if (r.combo >= GS.FEVER_AT && !r.fever) { r.fever = true; toast('🔥 FEVER!', 'Xu ×2 cho đến khi trả lời sai'); }
+        const coins = GS.coinsForRight(r.fever, redeemed);
+        const xp = GS.xpForRight(r.combo);
+        r.coins += coins; g.coins += coins; r.xp += xp; g.xp += xp;
+        g.bestCombo = Math.max(g.bestCombo || 0, r.combo);
+        if (redeemed) { r.redeemed++; GS.questBump(g, day, 'fix'); }
+        GS.questBump(g, day, 'ok');
+        GS.questMax(g, day, 'combo', r.combo);
+        if (card && GS.collect(g, subjectId, card.id)) { GS.questBump(g, day, 'col'); colPop(Dr.plainWord(card.front)); }
+        if (mode === 'boss') { cleared.add(idx); cur.hit = true; if (r.combo >= 3) { cur.crit = true; r.crit++; } }
+        saveGame(g);
+        cur.redeemed = redeemed;
+        cur.praise = PRAISE[Math.floor(Math.random() * PRAISE.length)];
+        if (r.combo >= 3) window.UI.sfx.combo(r.combo); else window.UI.sfx.good();
+        sayAnswer(ex);
+        draw(false);
+        advance = setTimeout(next, mode === 'speed' ? 380 : 750);
+        return;
+      }
+      const repeat = GS.markWrong(g, ex, catOf(ex), subjectId);
+      r.wrong++;
+      r.combo = 0;
+      r.fever = false;
+      // The notebook is where mistakes get fixed: no penalty there.
+      if (repeat && mode !== 'review') { r.repeats++; r.coins -= 3; g.coins = Math.max(0, g.coins - 3); }
+      if (finite) r.hearts -= repeat ? 2 : 1;
+      if (mode === 'speed' && repeat) r.left = Math.max(0, r.left - 8);
+      if (mode === 'boss') queue.push(idx);
+      if (!r.missed.includes(ex)) r.missed.push(ex);
+      saveGame(g);
+      cur.repeat = repeat;
+      cur.timeout = Boolean(timeout);
+      window.UI.sfx.bad();
+      sayAnswer(ex);
+      waiting = true;
+      draw(true);
+      if (mode === 'speed') advance = setTimeout(next, 1300);
     };
     function next() {
       clearTimeout(advance);
+      clearInterval(qTimer);
       if (over) return;
       waiting = false;
-      if (errs.length >= 5) return obstacle();
-      queue = queue.filter(i => !cleared.has(i));
-      if (!queue.length) return done();
+      if (finite && r.hearts <= 0) return finish();
+      if (mode === 'speed' && r.left <= 0) return finish();
+      if (mode === 'boss' && cleared.size >= list.length) return finish();
+      queue = queue.filter(i => mode !== 'boss' || !cleared.has(i));
+      if (!queue.length) { if (mode === 'speed') queue = shuffle(list.map((_, k) => k)); else return finish(); }
       const idx = queue.shift();
-      cur = { idx, st: {}, retry: states[idx].result === false };
+      cur = { idx, st: {}, hidden: [] };
+      r.served++;
       draw(false);
+      if (mode === 'chase') {
+        const ex = list[idx];
+        const limit = (ex.options ? 12 : ex.type === 'number' ? 60 : 22) * 1000;
+        const t0 = Date.now();
+        qTimer = setInterval(() => {
+          const f = Math.min(1, (Date.now() - t0) / limit);
+          const oni = $('oni');
+          if (oni) oni.style.left = (4 + f * 78) + '%';
+          if (f >= 1 && cur && cur.idx === idx && cur.st.result === undefined) { cur.st.result = false; settle(false, true); }
+        }, 100);
+      }
     }
-    function done() {
+    function finish() {
+      if (over) return;
       over = true;
-      if (opts.sub) { if (onAllDone) onAllDone(states); return; }
-      const right = states.filter(s => s.result).length;
-      const stars = starsFor(right, list.length);
-      if (opts.key) saveStars(opts.key, stars);
-      window.UI.sfx.win();
-      host.innerHTML = '<div class="level-end">' + window.UI.emo(stars === 3 ? 'trophy' : stars === 2 ? 'star' : 'seedling', 'xl') +
-        '<h3>' + (opts.exam ? 'Hoàn thành bài kiểm tra!' : 'Hoàn thành màn!') + '</h3>' + starHtml(stars) +
-        '<div class="end-stats"><div><b>' + right + '/' + list.length + '</b><span>đúng ngay lần đầu</span></div><div><b>' + score + '</b><span>điểm</span></div><div><b>x' + bestCombo + '</b><span>combo dài nhất</span></div></div>' +
-        '<div class="actions"><button type="button" class="btn ghost" data-act="play-again">↺ Chơi lại</button><button type="button" class="btn" data-act="home">Về bản đồ ›</button></div></div>';
-      window.UI.celebrate();
-      if (onAllDone) onAllDone(states);
-    }
-    // 5 misses: look at the five, then answer all of them right (a small level inside the level).
-    function obstacle() {
-      const five = errs.splice(0, 5);
-      addGame({ obstacles: 1 });
-      window.UI.sfx.rock();
-      const box = overlay('<div class="wall"></div><h2>Chướng ngại vật!</h2><p>Bạn đã sai 5 câu. Xem kỹ 5 câu này, rồi trả lời đúng hết để phá đá đi tiếp.</p>' +
-        '<ol class="ob-list">' + five.map(i => '<li><span>' + esc(plainQ(list[i])) + '</span><strong>' + esc(answerText(list[i])) + '</strong></li>').join('') + '</ol>' +
-        '<div class="actions"><button type="button" class="btn" data-act="obstacle-go">Tôi nhớ rồi, làm lại! (Enter)</button></div>');
-      box.scrollTop = 0;
-      // The level's own handlers, restored when the rocks are broken.
-      const mine = {};
-      PLAY_HANDLERS.forEach(h => { mine[h] = handlers[h]; });
-      const restore = () => PLAY_HANDLERS.forEach(h => { handlers[h] = mine[h]; });
-      handlers.keyChoice = () => true;
-      handlers.focusNext = () => handlers.obstacleGo();
-      handlers.obstacleGo = () => {
-        const inner = overlay('<h2>Phá đá</h2><div id="ob-host" class="ob-host"></div>');
-        exerciseBlock(five.map(i => list[i]), () => {
-          addGame({ fixed: five.length });
-          five.forEach(i => cleared.add(i));
-          window.UI.sfx.win();
-          overlay('<h2>Vượt chướng ngại!</h2><p>5 câu sai đã được sửa. Chúng sẽ quay lại ở bài kiểm tra cuối buổi để kiểm tra lần cuối.</p>' +
-            '<div class="actions"><button type="button" class="btn" data-act="obstacle-end">Đi tiếp → (Enter)</button></div>');
-          handlers.keyChoice = () => true;
-          handlers.obstacleEnd = () => { restore(); closeOverlay(); next(); };
-          handlers.focusNext = () => handlers.obstacleEnd();
-        }, { host: inner.querySelector('#ob-host'), sub: true });
-      };
+      clearTimeout(advance); clearInterval(tick); clearInterval(qTimer);
+      const g = game();
+      const day = todayKey();
+      const firstOk = first.filter(x => x === true).length;
+      const stars = GS.roundStars(mode, { hearts: r.hearts, wrong: r.wrong, ok: r.ok, total: list.length, firstOk, thresholds: opts.thresholds });
+      if (stars > 0) {
+        if (mode === 'prac') GS.questBump(g, day, 'prac');
+        if (mode === 'speed') GS.questBump(g, day, 'speed');
+        if (mode === 'boss') GS.questBump(g, day, 'boss');
+        saveGame(g);
+      }
+      if (opts.sec && opts.step) saveStep(opts.sec, opts.step, stars, mode === 'speed' ? r.ok : r.xp);
+      if (opts.onFinish) opts.onFinish({ stars, first, r });
+      const titleText = {
+        prac: r.hearts <= 0 ? 'Hết mạng rồi!' : 'Qua màn Luyện tập!',
+        chase: r.hearts <= 0 ? 'Bị quỷ bắt rồi!' : 'Chạy thoát quỷ!',
+        speed: 'Hết giờ! ' + r.ok + ' câu đúng',
+        boss: stars ? 'Hạ Boss!' : 'Boss vẫn còn đứng…',
+        mock: 'Điểm thi thử: ' + (Math.round(r.ok / list.length * 100) / 10) + '/10',
+        review: 'Ôn sổ lỗi xong!',
+      }[mode];
+      const stats = mode === 'mock' ? [[r.ok + '/' + list.length, 'câu đúng']]
+        : mode === 'boss' ? [[firstOk + '/' + list.length, 'đúng ngay lần đầu'], ['x' + r.best, 'combo dài nhất'], [String(r.crit), 'đòn chí mạng']]
+        : [[r.ok + '/' + r.served, 'câu đúng'], ['x' + r.best, 'combo dài nhất'], [String(r.redeemed), 'lỗi đã rửa']];
+      resultScreen(host, { stars: mode === 'review' ? 3 : stars, title: titleText, stats, coins: r.coins, missed: r.missed, sec: opts.sec, step: opts.step,
+        note: r.repeats ? 'Có ' + r.repeats + ' lỗi tái phạm: xem kỹ phần câu sai bên dưới.' : '' });
+      handlers.playAgain = opts.again || (() => playRound(opts.reshuffle ? shuffle(list) : list, opts));
     }
 
-    handlers.check = idx => { if (!cur || idx !== cur.idx || cur.st.result !== undefined) return; settle(gradeExercise(list[idx], idx, cur.st, host)); };
+    handlers.check = idx => { if (!cur || over || idx !== cur.idx || cur.st.result !== undefined) return; settle(gradeExercise(list[idx], idx, cur.st, host)); };
     handlers.choice = (idx, k) => {
-      if (!cur || idx !== cur.idx || cur.st.result !== undefined) return;
+      if (!cur || over || idx !== cur.idx || cur.st.result !== undefined || (cur.hidden || []).includes(k)) return;
       cur.st.picked = k;
       cur.st.result = k === list[idx].answer;
       settle(cur.st.result);
@@ -821,19 +1020,62 @@
       if (inp) inp.focus();
     };
     handlers.playNext = () => next();
-    handlers.playAgain = () => exerciseBlock(list, onAllDone, opts);
     handlers.diag = (idx, step, same) => {
       const st = cur.st;
       if (same) { st.diag = step + 1; if (st.diag >= list[idx].steps.length) st.diagFound = undefined; } else st.diagFound = step;
       draw(false);
     };
-    handlers.stopPlay = () => { over = true; clearTimeout(advance); };
+    handlers.useItem = id => {
+      const g = game();
+      if (over || !cur) return;
+      if (id === 'hint') {
+        const ex = list[cur.idx];
+        if (!ex.options || cur.st.result !== undefined || cur.hidden.length || !GS.useItem(g, 'hint')) return;
+        cur.hidden = shuffle(ex.options.map((_, k) => k).filter(k => k !== ex.answer)).slice(0, 2);
+      } else if (id === 'heart') {
+        if (!finite || r.usedHeart || !GS.useItem(g, 'heart')) return;
+        r.usedHeart = true; r.hearts++; r.maxHearts++;
+      } else if (id === 'clock') {
+        if (mode !== 'speed' || !GS.useItem(g, 'clock')) return;
+        r.left += 15;
+      }
+      saveGame(g);
+      window.UI.sfx.pop();
+      draw(false);
+    };
+    handlers.stopPlay = () => { over = true; clearTimeout(advance); clearInterval(tick); clearInterval(qTimer); };
+    if (mode === 'speed' || mode === 'boss') {
+      tick = setInterval(() => {
+        if (over) return clearInterval(tick);
+        r.left--;
+        const el = $('round-time');
+        if (el) el.textContent = '⏱ ' + fmtSec(r.left);
+        const bar = host.querySelector('.play-bar.time span');
+        if (bar) bar.style.width = Math.max(0, r.left / (opts.seconds || 90) * 100) + '%';
+        if (r.left <= 0) { if (mode === 'boss' || !waiting) finish(); }
+      }, 1000);
+    }
     next();
-    return states;
   }
 
   // ---------- grammar: learn, reorder sentences, pick the right sentence, listen & repeat ----------
-  const GRAMMAR_MODES = [['learn', 'Học + bài tập'], ['reorder', 'Sắp xếp câu'], ['pick', 'Chọn câu đúng nghĩa'], ['shadow', 'Nghe & nhắc lại']];
+  const GRAMMAR_EXTRA = { reorder: '🧩 Sắp xếp câu', pick: '🔎 Chọn câu đúng nghĩa', shadow: '🗣 Nghe & nhắc lại', qa: '💬 Nghe & trả lời' };
+
+  /*
+   * Every exercise of a grammar point, easy → hard: conjugate a given word in a sentence, the
+   * adjective + noun slot, the authored exercises, traps, recall the word from the Vietnamese
+   * sentence, then the ones generated from the examples (cloze on the grammar, pick, listen).
+   */
+  function grammarList(g) {
+    const sameLesson = curriculum.items.filter(i => i.kind === 'grammar' && i.lesson === g.lesson && i.id !== g.id).flatMap(i => i.examples || []);
+    const lessonCards = cards.filter(c => c.tags[0] === g.lesson);
+    const generated = cappedGenerated(Dr.shuffle(Dr.fromExamples(g, lessonCards.length >= 4 ? lessonCards : cards, sameLesson)));
+    const conj = g.drill && window.Conj ? window.Conj.sentenceDrills(g.drill, cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { show: c => inExercise(c, g.lesson) }) : [];
+    const byLevel = n => conj.filter(x => x.level === n);
+    const slots = g.drill && (g.drill.forms || []).includes('noun') && window.Conj
+      ? window.Conj.slotDrills(cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { max: 8 }) : [];
+    return byLevel(1).concat(slots, g.exercises || [], byLevel(3), byLevel(4), generated);
+  }
 
   function renderGrammar(part, key, startMode) {
     const g = itemById(part.ref);
@@ -841,10 +1083,11 @@
     const examples = (g.examples || []).filter(e => e && e[0]);
     // Sentences from the other grammar points of the same lesson: distractors for "pick".
     const sameLesson = curriculum.items.filter(i => i.kind === 'grammar' && i.lesson === g.lesson && i.id !== g.id).flatMap(i => i.examples || []);
-    $('lesson-main').innerHTML = back() +
-      '<section class="card"><div class="card-head"><h2>' + esc(g.title) + '</h2>' +
-      '<div class="foot-group"><span class="muted small">' + esc(g.lesson || '') + '</span></div></div>' +
-      '<div class="chips mode-chips">' + GRAMMAR_MODES.concat((g.qa || []).length ? [['qa', 'Nghe & trả lời']] : []).map(([k, v]) => '<span class="chip"><button type="button" data-gmode="' + k + '" aria-pressed="' + (k === mode) + '">' + esc(v) + '</button></span>').join('') + '</div>' +
+    stopAll();
+    view.section = key;
+    $('lesson-main').innerHTML = backToSection(key) +
+      '<section class="card"><div class="card-head"><h2>' + (mode === 'learn' ? '📖 Học trước · ' : esc(GRAMMAR_EXTRA[mode] || '') + ' · ') + esc(g.title) + '</h2>' +
+      '<div class="foot-group"><span class="muted small">' + esc(g.lesson || '') + (mode === 'learn' ? '' : ' · luyện thêm, không tính ⭐') + '</span></div></div>' +
       '<div id="gbody"></div></section>';
     handlers.gmode = m => renderGrammar(part, key, m);
     const body = $('gbody');
@@ -868,25 +1111,12 @@
           '<div class="g-try" id="try-' + i + '"></div></li>').join('') + '</ol>' : '') +
         (shownExamples.length ? '<details class="more-ex"' + (guided.length ? '' : ' open') + '><summary>' + (guided.length ? 'Thêm ' + shownExamples.length + ' câu ví dụ' : 'Câu ví dụ') + '</summary><ul class="examples">' + shownExamples.map(e =>
           '<li><button type="button" class="speak" data-speak="' + esc(e[0]) + '">🔊</button><span class="jp">' + esc(e[0]) + '</span><span class="muted">' + esc(e[1]) + '</span></li>').join('') + '</ul></details>' : '') +
-        '<div id="ex-gate"></div>' +
-        '<div class="card-head" id="ex-head"' + (guided.length ? ' hidden' : '') + '><h3>' + window.UI.emo('check', 'sm') + 'Bài tập</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"' + (guided.length ? ' hidden' : '') + '></div>';
-      // Authored exercises first, then many generated from the examples (cloze on the grammar,
-      // pick the sentence, listen, word in context), so one point is practised in many ways.
-      const lessonCards = cards.filter(c => c.tags[0] === g.lesson);
-      const generated = cappedGenerated(Dr.shuffle(Dr.fromExamples(g, lessonCards.length >= 4 ? lessonCards : cards, sameLesson)));
-      // Easy → hard: conjugate a given word, recall the word from its meaning and conjugate it,
-      // the authored exercises, traps, whole predicate in a real sentence, then sentence drills.
-      // Sentence exercises (what a teacher gives): A = word given + form, then the authored ones,
-      // traps, B = only the Vietnamese sentence (recall the word and conjugate), then the rest.
-      const conj = g.drill && window.Conj ? window.Conj.sentenceDrills(g.drill, cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { show: c => inExercise(c, g.lesson) }) : [];
-      const byLevel = n => conj.filter(x => x.level === n);
-      // Adjective + noun: the whole adjective is written, fill only the slot (な or nothing).
-      const slots = g.drill && (g.drill.forms || []).includes('noun') && window.Conj
-        ? window.Conj.slotDrills(cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { max: 8 }) : [];
-      const ordered = byLevel(1).concat(slots, g.exercises || [], byLevel(3), byLevel(4), generated);
+        '<div id="ex-gate"></div>';
+      // The lesson ends with the way into the ladder: practice with 3 hearts.
       const startExercises = () => {
-        $('ex-head').hidden = false; $('exercises').hidden = false; $('ex-gate').innerHTML = '';
-        exerciseBlock(ordered, () => { if (!progress().done[key]) markDone(key); }, { key });
+        if (!stepPassed(key, 'learn')) saveStep(key, 'learn', 0);
+        $('ex-gate').innerHTML = '<div class="cta-box"><span>Học xong rồi! Giờ vào <b>🎯 Luyện tập</b>: 10 câu, 3 ❤️, có giải thích từng câu.</span>' +
+          '<button type="button" class="btn" data-step="prac" data-sec="' + key + '">Vào Luyện tập ›</button></div>';
       };
       if (!guided.length) { startExercises(); return; }
       // "Try it" right under each example: same pattern, one blank; Enter checks, the full
@@ -904,8 +1134,8 @@
       };
       const gate = () => {
         const left = tries.filter(t => !t.done).length;
-        $('ex-gate').innerHTML = left ? '<p class="muted small gate-line">Còn ' + left + ' câu "Thử làm" · <button type="button" class="btn ghost small" data-act="skip-tries">Bỏ qua, làm bài tập luôn</button></p>' : '';
-        if (!left && $('exercises').hidden) startExercises();
+        if (left) $('ex-gate').innerHTML = '<p class="muted small gate-line">Còn ' + left + ' câu "Thử làm" · <button type="button" class="btn ghost small" data-act="skip-tries">Bỏ qua, sang Luyện tập</button></p>';
+        else startExercises();
       };
       handlers.trycheck = i => {
         const x = guided[i];
@@ -967,8 +1197,8 @@
       if (pool.length < 4) { body.innerHTML = '<p class="muted">Chưa đủ câu để làm trắc nghiệm.</p>'; return; }
       const lessonCards = cards.filter(c => c.tags[0] === g.lesson);
       const qs = Dr.shuffle(examples).map(e => Dr.pickQuestion(e, lessonCards.length >= 4 ? lessonCards : cards, pool, 'pick'));
-      body.innerHTML = '<div class="card-head"><h3>Chọn câu tiếng Nhật đúng nghĩa</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>';
-      exerciseBlock(qs, () => {});
+      body.innerHTML = '<div id="exercises"></div>';
+      playRound(qs, { mode: 'review', again: () => renderGrammar(part, key, 'pick') });
       return;
     }
 
@@ -1042,7 +1272,9 @@
     const exercises = mixed
       ? shuffle(topics.flatMap(x => shuffle(x.exercises || []).slice(0, 2).concat(gen(x.id, 1)))).slice(0, 10)
       : (t.exercises || []).concat(gen(t.id, 4));
-    $('lesson-main').innerHTML = back() + '<section class="card">' +
+    stopAll();
+    view.section = key;
+    $('lesson-main').innerHTML = backToSection(key) + '<section class="card">' +
       (mixed ? '<div class="card-head"><h2>Luyện tổng hợp</h2><span class="muted small">' + topics.length + ' dạng, trộn ngẫu nhiên</span></div>' +
         '<p class="muted small">Không có gợi ý dạng: tự nhận ra bài thuộc dạng nào, đó là kỹ năng đi thi.</p>'
         : '<div class="card-head"><h2>' + esc(t.title) + '</h2><span class="muted small">' + esc(t.lesson || '') + '</span></div>' +
@@ -1064,14 +1296,9 @@
             '</ol><div class="foot-group worked-btns"><button type="button" class="btn ghost small" data-next-step="' + k + '">Bước tiếp ›</button>' +
             '<button type="button" class="btn ghost small" data-next-step="' + k + '" data-all="1">Xem hết lời giải</button></div>' +
             '<p class="answer-line" hidden>Answer · Đáp số: <strong>' + esc(e.answer) + '</strong></p></div>').join('')) +
-      '<div class="card-head"><h3>Practice <span class="muted small">· Tự làm</span></h3><span id="ex-progress" class="muted small"></span></div>' +
-      '<p class="muted small">Làm ra giấy rồi nhập đáp số. Sai thì app dò cùng bạn xem lệch ở bước nào. Bài có số mới mỗi lần mở.</p><div id="exercises"></div>' +
-      (window.MathGen ? '<div class="foot-group"><button type="button" class="btn ghost small" data-act="more-problems">+ More problems (đề mới)</button></div>' : '') + '</section>';
-    exerciseBlock(exercises, () => { if (!progress().done[key]) markDone(key); }, { key });
-    handlers.moreProblems = () => {
-      const more = shuffle(topics.flatMap(x => gen(x.id, mixed ? 1 : 4)));
-      exerciseBlock(more, null, {});
-    };
+      '<div class="cta-box"><span>Đọc xong lý thuyết và tự giải lại các ví dụ? Vào <b>🎯 Luyện tập</b>: ' + exercises.length + '+ bài, 3 ❤️, sai thì app dò cùng bạn xem lệch ở bước nào.</span>' +
+      '<button type="button" class="btn" data-act="learned-topic">Vào Luyện tập ›</button></div></section>';
+    handlers.learnedTopic = () => { if (!stepPassed(key, 'learn')) saveStep(key, 'learn', 0); openStep(key, 'prac'); };
   }
 
   // ---------- PE exam guide ----------
@@ -1126,7 +1353,7 @@
         const kanjiPool = cards.filter(x => x.tags.includes('Kanji'));
         const q = flip ? Dr.choice(c, kanjiPool, 'reading')
           : Dr.choice(Object.assign({}, c, { back: Dr.kanjiParts(c).meaning }), kanjiPool.map(x => Object.assign({}, x, { back: Dr.kanjiParts(x).meaning })), 'meaning');
-        return { type: 'choice', q: shown(c) + (flip ? ' đọc là:' : ' nghĩa là:'), options: q.options, answer: q.answer, cardId: c.id };
+        return { type: 'choice', q: shown(c) + (flip ? ' đọc là:' : ' nghĩa là:'), options: q.options, answer: q.answer, cardId: c.id, kanji: true };
       }
       const pool = cards.filter(x => !x.tags.includes('Kanji'));
       if (flip) {
@@ -1165,51 +1392,38 @@
     return shuffle(qs);
   }
 
+  /*
+   * The boss of the day = the end-of-session test: every word, kanji and grammar point of today
+   * (+ a few older items), today's mistakes first. One boss HP per question; a miss comes back at
+   * the end of the queue; the score is what was right at the FIRST try. 20-minute timer.
+   */
   function renderTest(day, key, minutes) {
-    // The summit: every question missed today in this subject comes back first, then the test.
     const fresh = testQuestions(day);
-    const bank = (progress().bank || []).filter(b => !fresh.some(q => q.q === b.q && q.type === b.type));
+    const g = game();
+    const todayMiss = GS.toFix(g, subjectId).filter(m => m.t >= new Date(date + 'T00:00:00').getTime()).map(m => Object.assign({ cat: m.cat }, m.ex));
+    const bank = todayMiss.filter(b => !fresh.some(q => q.q === b.q && q.type === b.type));
     const list = shuffle(bank).concat(fresh);
-    let left = (minutes || 20) * 60;
-    $('lesson-main').innerHTML = back() + '<section class="card">' +
-      '<div class="card-head"><h2>' + window.UI.emo('trophy', 'sm') + 'Đỉnh núi · Kiểm tra cuối buổi</h2><span class="countdown" id="test-timer">' + (minutes || 20) + ':00</span></div>' +
-      '<p class="muted small">' + (bank.length ? bank.length + ' câu bạn đã sai hôm nay quay lại trước, rồi đến ' : '') + 'mọi từ, Kanji và mẫu ngữ pháp hôm nay + vài câu ôn bài cũ. Câu sai phải làm lại đến khi đúng mới được gạch; điểm tính theo lần trả lời đầu tiên.</p>' +
-      '<div class="card-head"><h3>' + list.length + ' câu</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>' +
-      '<div class="actions"><button type="button" class="btn" data-act="finish-test">Nộp bài</button></div></section>';
-    const states = exerciseBlock(list, () => finish(), { exam: true, key });
-    clearInterval(timer);
-    timer = setInterval(() => {
-      left--;
-      const el = $('test-timer');
-      if (el) el.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
-      if (left <= 0) finish();
-    }, 1000);
-    let finished = false;
-    function finish() {
-      if (finished) return;
-      finished = true;
-      clearInterval(timer);
-      if (handlers.stopPlay) handlers.stopPlay();
+    stopAll();
+    view.section = key;
+    $('lesson-main').innerHTML = back() + '<section class="card round-card"><div class="card-head"><h2>👹 Boss cuối buổi</h2><span class="muted small">' + list.length + ' câu · ' + (minutes || 20) + ' phút</span></div>' +
+      '<p class="muted small">' + (bank.length ? bank.length + ' câu bạn đã sai hôm nay quay lại trước, rồi đến ' : '') + 'mọi từ, Kanji và mẫu ngữ pháp hôm nay + vài câu ôn bài cũ. Mỗi câu đúng trừ 1 HP của Boss, combo 3 là đòn chí mạng; câu sai quay lại cuối hàng. Điểm tính theo lần trả lời đầu tiên.</p>' +
+      '<div id="exercises"></div></section>';
+    playRound(list, { mode: 'boss', seconds: (minutes || 20) * 60, again: () => openSection(key), onFinish: ({ stars, first }) => {
       const srs = store.load('sf.srs', {});
-      list.forEach((q, i) => { if (q.cardId) srs[q.cardId] = SRS.review(srs[q.cardId], Boolean(states[i].result), todayKey()); });
+      list.forEach((q, i) => { if (q.cardId) srs[q.cardId] = SRS.review(srs[q.cardId], first[i] === true, todayKey()); });
       store.save('sf.srs', srs);
-      const score = states.filter(s => s.result).length;
+      const score = first.filter(x => x === true).length;
       const pr = progress();
       pr.test = { score, total: list.length, at: Date.now() };
       pr.done[key] = Date.now();
-      // The mistake bank now holds only what was missed on this test (it comes back next time).
-      pr.bank = list.filter((q, i) => states[i].result === false);
       pr.stars = pr.stars || {};
-      pr.stars[key] = Math.max(pr.stars[key] || 0, starsFor(score, list.length));
+      pr.stars[key] = Math.max(pr.stars[key] || 0, stars);
       saveProgress(pr);
       // The test closes the session: tick it in the calendar too, so both views agree.
       const sessions = store.load('sf.done', {});
       const sessionId = date + ':' + subjectId + ':1';
       if (!sessions[sessionId]) { sessions[sessionId] = Date.now(); store.save('sf.done', sessions); }
-      toast('Kết quả kiểm tra', score + '/' + list.length + ' câu đúng. Buổi học đã được đánh dấu xong.');
-      celebrate();
-    }
-    handlers.finishTest = finish;
+    } });
   }
 
   // ---------- simple phases (review, light, mock, correction, eve) ----------
@@ -1224,21 +1438,21 @@
       eve: ['Chỉ đọc Sổ lỗi sai và các lưu ý ⚠.', 'Không học bài mới. Ngủ đủ.'],
     }[part.kind] || [];
     const exercises = part.kind === 'light' ? [] : shuffle(learnedItems.filter(p => p.ref).flatMap(p => { const it = itemById(p.ref); return it ? shuffle(it.exercises || []).slice(0, part.kind === 'mock' ? 2 : 1) : []; })).slice(0, part.kind === 'mock' ? 20 : 12);
+    stopAll();
     $('lesson-main').innerHTML = back() + '<section class="card"><div class="card-head"><h2>' + esc(LP.label(day, titleOf)) + '</h2></div>' +
       '<ul class="tips">' + guides.map(g => '<li>' + esc(g) + '</li>').join('') + '</ul>' +
-      (bridge ? '<div class="foot-group"><button type="button" class="btn ghost small" data-act="practice">Mở thẻ ôn tập / Sổ lỗi sai</button></div>' : '') +
-      (exercises.length ? '<div class="card-head"><h3>Bài tập tổng hợp</h3><span id="ex-progress" class="muted small"></span></div><div id="exercises"></div>' : '') + '</section>';
-    if (exercises.length) exerciseBlock(exercises, () => markDone(key), { key });
+      '<div class="foot-group"><button type="button" class="btn ghost small" data-act="notebook">📕 Mở Sổ điểm yếu</button>' + (bridge ? '<button type="button" class="btn ghost small" data-act="practice">Thẻ ôn tập</button>' : '') + '</div>' +
+      (exercises.length ? '<div class="card-head"><h3>' + (part.kind === 'mock' ? '📝 Thi thử: không hiện đáp án đến cuối, chấm thang 10' : 'Bài tập tổng hợp') + '</h3></div><div id="exercises"></div>' : '') + '</section>';
+    if (exercises.length) playRound(exercises, { mode: part.kind === 'mock' ? 'mock' : 'review', again: () => openSection(key), onFinish: () => markDone(key) });
     else markDone(key);
   }
 
   // ---------- navigation ----------
   const handlers = {};
-  function back() { return '<button type="button" class="btn ghost small back-btn" data-act="home">‹ Về danh sách phần học</button>'; }
+  function back() { return '<button type="button" class="btn ghost small back-btn" data-act="home">‹ Về bản đồ</button>'; }
   function stopAll() {
     clearInterval(timer);
     if (handlers.stopPlay) handlers.stopPlay();
-    closeOverlay();
     PLAY_HANDLERS.forEach(h => { delete handlers[h]; });
   }
   function home() {
@@ -1256,21 +1470,36 @@
     stopAll();
     view.section = key;
     const p = s.part;
-    if (p.kind === 'vocab' || p.kind === 'kanji') renderVocab(p, key);
-    else if (p.kind === 'grammar') renderGrammar(p, key);
-    else if (p.kind === 'topic') renderTopic(p, key);
-    else if (p.kind === 'mixed') renderTopic(p, key, p.refs);
-    else if (p.kind === 'pe') renderPe(p, key);
+    if (ladderOf(p.kind)) return renderSection(key);
+    if (p.kind === 'pe') renderPe(p, key);
     else if (p.kind === 'test') renderTest(day, key, s.minutes);
     else renderPhase(p, key, day);
     window.scrollTo(0, 0);
   }
 
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-section],[data-act],[data-go],[data-check],[data-choice],[data-diag],[data-speak],[data-next-step],[data-open],[data-vmode],[data-furi],[data-card],[data-reveal],[data-mleft],[data-mright],[data-opt],[data-typecheck],[data-qnext],[data-gmode],[data-pick],[data-unpick],[data-rcheck],[data-rnext],[data-sshow],[data-snext],[data-scope],[data-qashow],[data-qacheck],[data-qanext],[data-trycheck]');
+    const t = e.target.closest('[data-step],[data-sec-open],[data-extra],[data-claim],[data-buy],[data-item],[data-nbcat],[data-section],[data-act],[data-go],[data-check],[data-choice],[data-diag],[data-speak],[data-next-step],[data-open],[data-vmode],[data-furi],[data-card],[data-reveal],[data-mleft],[data-mright],[data-opt],[data-typecheck],[data-qnext],[data-gmode],[data-pick],[data-unpick],[data-rcheck],[data-rnext],[data-sshow],[data-snext],[data-scope],[data-qashow],[data-qacheck],[data-qanext],[data-trycheck]');
     if (!t) return;
     if (t.dataset.section) return tryOpenSection(t.dataset.section);
     const d = t.dataset;
+    if (d.step) return tryOpenStep(d.sec || view.section, d.step);
+    if (d.secOpen) return renderSection(d.secOpen);
+    if (d.extra) return openExtra(d.sec, d.extra);
+    if (d.item) return handlers.useItem && handlers.useItem(d.item);
+    if (d.nbcat) return reviewMistakes(d.nbcat);
+    if (d.claim !== undefined) {
+      const g = game();
+      const got = GS.claimQuest(g, todayKey(), Number(d.claim));
+      saveGame(g);
+      if (got) { window.UI.sfx.win(); toast('Nhận thưởng', '+' + got + '🪙' + (got > 15 ? ' · 🌟 Ngày hoàn hảo!' : '')); if (got > 15) window.UI.celebrate(); }
+      return home();
+    }
+    if (d.buy) {
+      const g = game();
+      const it = GS.SHOP.find(x => x[0] === d.buy);
+      if (GS.buy(g, d.buy)) { saveGame(g); window.UI.sfx.pop(); toast('Đã mua', it[1] + ' ' + it[2]); }
+      return renderShop();
+    }
     if (d.vmode) return handlers.vmode(d.vmode);
     if (d.gmode) return handlers.gmode(d.gmode);
     if (d.furi) return handlers.furi();
@@ -1307,6 +1536,12 @@
     }
     const act = t.dataset.act;
     if (act === 'home') return home();
+    if (act === 'notebook') return renderNotebook();
+    if (act === 'shop') return renderShop();
+    if (act === 'collection') return renderCollection();
+    if (act === 'nb-all') return reviewMistakes(null);
+    if (act === 'learned' && handlers.learned) return handlers.learned();
+    if (act === 'learned-topic' && handlers.learnedTopic) return handlers.learnedTopic();
     if (act === 'sound') { window.UI.setSound(!window.UI.soundOn()); return home(); }
     if (act === 'practice' && bridge) return bridge.openPractice(subjectId, '');
     if (act === 'finish-test' && handlers.finishTest) return handlers.finishTest();
@@ -1316,8 +1551,7 @@
     if (act === 'vocab-next' && handlers.vocabNext) return handlers.vocabNext();
     if (act === 'play-next' && handlers.playNext) return handlers.playNext();
     if (act === 'play-again' && handlers.playAgain) return handlers.playAgain();
-    if (act === 'obstacle-go' && handlers.obstacleGo) return handlers.obstacleGo();
-    if (act === 'obstacle-end' && handlers.obstacleEnd) return handlers.obstacleEnd();
+
   });
   document.addEventListener('change', e => {
     if (e.target.dataset.checklist !== undefined && handlers.checklist) handlers.checklist(Number(e.target.dataset.checklist), e.target.checked);
@@ -1349,8 +1583,6 @@
       if (after) { after.focus(); return; }
     }
     if (input) return handlers.check(Number(input.dataset.ex));
-    if (!inField && document.querySelector('#play-ov [data-act="obstacle-end"]') && handlers.obstacleEnd) return handlers.obstacleEnd();
-    if (!inField && document.querySelector('#play-ov [data-act="obstacle-go"]') && handlers.obstacleGo) return handlers.obstacleGo();
     if (!inField && document.querySelector('[data-act="vocab-next"]') && handlers.vocabNext) return handlers.vocabNext();
     if (!inField && document.getElementById('exercises') && handlers.focusNext) handlers.focusNext();
   });
