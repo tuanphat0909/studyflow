@@ -90,7 +90,8 @@
       const W = arena.clientWidth || 600;
       const lanes = shuffle([0, 1, 2, 3]);
       const colors = shuffle(COLORS);
-      const speed = 55 + g.st.right * 4;
+      // Speeds up as you score, gently, and stops getting faster after a while.
+      const speed = Math.min(80, 50 + g.st.right * 2.2);
       wave = { q, done: false, bs: q.options.map((text, j) => {
         const b = document.createElement('button');
         b.type = 'button';

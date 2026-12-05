@@ -46,12 +46,13 @@ test('categories of Japanese questions', () => {
 });
 
 test('stars per round type', () => {
-  assert.equal(G.roundStars('prac', { hearts: 3, wrong: 0 }), 3);
-  assert.equal(G.roundStars('prac', { hearts: 2, wrong: 1 }), 2);
-  assert.equal(G.roundStars('prac', { hearts: 1, wrong: 4 }), 1);
-  assert.equal(G.roundStars('prac', { hearts: 0, wrong: 3 }), 0, 'out of hearts = not passed');
-  assert.equal(G.roundStars('speed', { ok: 14, thresholds: [6, 10, 14] }), 3);
-  assert.equal(G.roundStars('speed', { ok: 5, thresholds: [6, 10, 14] }), 0);
+  // practice / speed end only when everything is right: stars from the misses on the way
+  assert.equal(G.roundStars('prac', { wrong: 0 }), 3);
+  assert.equal(G.roundStars('prac', { wrong: 2 }), 2);
+  assert.equal(G.roundStars('prac', { wrong: 7 }), 1);
+  assert.equal(G.roundStars('speed', { wrong: 1 }), 2);
+  assert.equal(G.roundStars('chase', { hearts: 0, wrong: 3 }), 0, 'chase: out of hearts = not passed');
+  assert.equal(G.roundStars('chase', { hearts: 2, wrong: 1 }), 2);
   assert.equal(G.roundStars('mock', { ok: 36, total: 40 }), 3);
   assert.equal(G.roundStars('mock', { ok: 19, total: 40 }), 0);
   assert.equal(G.roundStars('game', { ok: 12, total: 15 }), 2);
@@ -101,4 +102,35 @@ test('shop, items, collection, titles, old saves', () => {
   assert.equal(G.title(1600).vi, 'Lên đai');
   assert.equal(G.title(99999).next, null);
   assert.equal(G.coinsForRight(true, true), 5);
+});
+
+test('practice order: a miss comes back after the next right answer; done only when all are right', () => {
+  // The learner's own example, items numbered from 1: 1 ✓, 2 ✗, 3 ✓ → 2 again ✗, 4 ✗, 5 ✓ → 2, then 4.
+  const q = G.retryQueue(6);
+  const seen = [];
+  const step = ok => { const i = q.next(); seen.push(i + 1); ok ? q.hit(i) : q.miss(i); return i + 1; };
+  step(true);   // 1
+  step(false);  // 2 ✗
+  step(true);   // 3 ✓
+  assert.equal(step(false), 2, 'missed item 2 comes right after a right answer');
+  assert.equal(step(false), 4, 'after a miss, a new item (not 2 again)');
+  assert.equal(step(true), 5);
+  assert.equal(step(true), 2, 'oldest miss first');
+  assert.equal(step(true), 4, 'then the next waiting miss');
+  assert.equal(q.done(), false, 'item 6 still not answered');
+  assert.equal(step(true), 6);
+  assert.equal(q.done(), true);
+  assert.equal(q.next(), null);
+});
+
+test('practice cannot be passed while a miss is unfixed, even at the last item', () => {
+  // 15 items: item 2 missed and missed again at the end; the round goes on until it is right.
+  const q = G.retryQueue(15);
+  let i = q.next(); q.hit(i);               // 1 ✓
+  i = q.next(); q.miss(i);                  // 2 ✗
+  for (let k = 0; k < 13; k++) { i = q.next(); if (i === 1) q.miss(i); else q.hit(i); } // 2 keeps failing
+  assert.equal(q.done(), false, 'item 2 is still unfixed');
+  let guard = 0;
+  while ((i = q.next()) !== null && guard++ < 10) q.hit(i);
+  assert.equal(q.done(), true);
 });
