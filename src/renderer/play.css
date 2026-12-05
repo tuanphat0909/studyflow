@@ -258,3 +258,6 @@
   .pet-svg, .step.cur, .bigstars span.on, .boss-face.hit { animation: none; }
   .flip-in { transition: none; }
 }
+
+/* crash course on one textbook lesson */
+.cram-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }

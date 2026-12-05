@@ -78,9 +78,42 @@
     return out;
   }
 
+  /*
+   * Crash course on one textbook lesson ("Ôn cấp tốc theo bài"): date = 'lesson:Bài 3'. The day
+   * holds EVERYTHING of that lesson in book order: one station per vocabulary topic (the words
+   * the grammar needs last), its kanji, every grammar point, then the boss. It reuses the ladders,
+   * games and notebook of normal days; its progress is kept under its own key.
+   */
+  const cramLesson = () => { const m = String(date).match(/^lesson:(.+)$/); return m ? m[1] : null; };
+  function cramDay(lesson) {
+    const mine = cards.filter(c => c.tags[0] === lesson);
+    const words = mine.filter(c => !c.tags.includes('Kanji'));
+    const kanji = mine.filter(c => c.tags.includes('Kanji'));
+    const topics = [];
+    words.forEach(c => { const t = c.tags[1] || ''; if (!topics.includes(t)) topics.push(t); });
+    const forGrammar = t => /ngữ pháp/i.test(t);
+    topics.sort((a, b) => forGrammar(a) - forGrammar(b));
+    const parts = topics.map(t => ({ kind: 'vocab', lesson, topic: t, cardIds: words.filter(c => (c.tags[1] || '') === t).map(c => c.id) }));
+    if (kanji.length) parts.push({ kind: 'kanji', lesson, cardIds: kanji.map(c => c.id) });
+    (curriculum.items || []).filter(i => i.kind === 'grammar' && i.lesson === lesson).forEach(i => parts.push({ kind: 'grammar', lesson, ref: i.id }));
+    (curriculum.items || []).filter(i => i.kind === 'topic' && i.lesson === lesson).forEach(i => parts.push({ kind: 'topic', lesson, ref: i.id }));
+    return { parts, phase: 'learn', cram: lesson };
+  }
+  // The day being studied: a plan date, or a crash course.
+  function dayNow() { const l = cramLesson(); return l ? cramDay(l) : plan[date]; }
+
   // ---------- page chrome ----------
   function renderChrome(day) {
     $('lesson-title').textContent = curriculum.title;
+    const lessons = lessonOrder().filter(l => cards.some(c => c.tags[0] === l) || curriculum.items.some(i => i.lesson === l && i.kind !== 'vocab'));
+    const cramRow = lessons.length && curriculum.type !== 'pe' ? '<span class="cram-row"><span class="muted small">⚡ Ôn cấp tốc theo bài:</span>' +
+      lessons.map(l => '<button type="button" class="btn ' + (cramLesson() === l ? '' : 'ghost ') + 'small" data-go="lesson:' + esc(l) + '">' + esc(l) + '</button>').join('') + '</span>' : '';
+    if (cramLesson()) {
+      $('lesson-sub').textContent = '⚡ Ôn cấp tốc · ' + cramLesson() + ' · toàn bộ từ vựng, Kanji, ngữ pháp';
+      $('lesson-days').innerHTML = '<button type="button" class="btn small" data-go="' + todayKey() + '">‹ Về lịch hôm nay</button>' + cramRow;
+      $('lesson-actions').innerHTML = '';
+      return;
+    }
     const d = S.parseDate(date);
     $('lesson-sub').textContent = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'][d.getDay()] + ' ' +
       d.toLocaleDateString('vi-VN') + (day ? ' · ' + LP.label(day, titleOf) : ' · không có buổi học');
@@ -90,7 +123,7 @@
       '<button type="button" class="btn ghost small" data-go="' + esc(dates[i - 1] || '') + '"' + (i > 0 ? '' : ' disabled') + '>‹ Buổi trước</button>' +
       '<span class="muted small">Buổi ' + (i + 1) + '/' + dates.length + '</span>' +
       '<button type="button" class="btn ghost small" data-go="' + esc(dates[i + 1] || '') + '"' + (i >= 0 && i < dates.length - 1 ? '' : ' disabled') + '>Buổi sau ›</button>' +
-      (date !== todayKey() && plan[todayKey()] ? '<button type="button" class="btn small" data-go="' + todayKey() + '">Hôm nay</button>' : '');
+      (date !== todayKey() && plan[todayKey()] ? '<button type="button" class="btn small" data-go="' + todayKey() + '">Hôm nay</button>' : '') + cramRow;
     // No free practice here: everything is studied through the plan (user's choice).
     $('lesson-actions').innerHTML = '';
   }
@@ -101,7 +134,8 @@
   const lessonOrder = () => { const order = []; (curriculum.items || []).forEach(i => { if (i.lesson && !order.includes(i.lesson)) order.push(i.lesson); }); return order; };
   function dayLesson() {
     const order = lessonOrder();
-    const parts = (plan && plan[date] && plan[date].parts) || [];
+    const day = plan ? dayNow() : null;
+    const parts = (day && day.parts) || [];
     return parts.map(p => p.lesson).filter(Boolean).sort((a, b) => order.indexOf(b) - order.indexOf(a))[0] || order[order.length - 1];
   }
   function inExercise(card, lesson) {
@@ -150,7 +184,7 @@
     const out = [];
     day.parts.forEach((p, i) => {
       const key = 'p' + i;
-      if (p.kind === 'vocab') out.push({ key, part: p, icon: 'speech', name: 'Từ vựng', detail: p.cardIds.length + ' từ', minutes: Math.max(10, Math.round(p.cardIds.length * 1.5)) });
+      if (p.kind === 'vocab') out.push({ key, part: p, icon: 'speech', name: 'Từ vựng', detail: (p.topic ? p.topic + ' · ' : '') + p.cardIds.length + ' từ', minutes: Math.max(10, Math.round(p.cardIds.length * 1.5)) });
       else if (p.kind === 'kanji') out.push({ key, part: p, icon: 'pencil', name: 'Kanji', detail: p.cardIds.length + ' chữ', minutes: Math.max(8, p.cardIds.length * 2) });
       else if (p.kind === 'grammar') out.push({ key, part: p, icon: 'books', name: 'Ngữ pháp', detail: titleOf(p.ref), minutes: 20 });
       else if (p.kind === 'topic') out.push({ key, part: p, icon: 'ruler', name: p.extra ? 'Ôn thêm' : 'Dạng bài', detail: titleOf(p.ref), minutes: 45 });
@@ -196,7 +230,7 @@
     return { vocab: ['learn', 'match', 'balloon', 'prac', 'speed'], kanji: ['learn', 'match', 'rain', 'prac', 'speed'],
       grammar: ['learn', 'prac', 'chase', 'speed'], topic: ['learn', 'prac', 'speed'], mixed: ['prac', 'speed'] }[kind] || null;
   }
-  const secOf = key => (plan[date] ? sectionsOf(plan[date]).find(x => x.key === key) : null);
+  const secOf = key => (dayNow() ? sectionsOf(dayNow()).find(x => x.key === key) : null);
   function stepRec(sec, step) { return ((progress().steps || {})[sec] || {})[step] || { plays: 0, stars: 0, best: 0 }; }
   function stepPassed(sec, step) { const s = stepRec(sec, step); return step === 'learn' ? s.plays > 0 : s.stars > 0; }
   function saveStep(sec, step, stars, best) {
@@ -283,7 +317,7 @@
     return false;
   }
   function tryOpenSection(key) {
-    const st = stationState(sectionsOf(plan[date]), progress()).find(x => x.s.key === key);
+    const st = stationState(sectionsOf(dayNow()), progress()).find(x => x.s.key === key);
     if (st && st.locked && !lockedClick('sec:' + key, 'Chặng này')) return;
     unlockArmed = null;
     openSection(key);
@@ -1380,9 +1414,16 @@
       const slots = (g.drill.forms || []).includes('noun') ? window.Conj.slotDrills(cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { max: 3 }) : [];
       return slots.concat(window.Conj.sentenceDrills(Object.assign({}, g.drill, { sentenceCounts: { a: 2, b: 2, traps: 1 } }), cardsUpTo(g.lesson), sentencesUpTo(g.lesson), undefined, { show: c => inExercise(c, g.lesson) }));
     };
+    // A crash course holds a whole lesson: a sample of its words keeps the boss within 20 minutes.
+    const wordIds = day.parts.filter(p => p.cardIds).flatMap(p => p.cardIds.map(id => [id, p.kind === 'kanji']));
+    const keepWords = new Set((day.cram ? shuffle(wordIds).slice(0, 30) : wordIds).map(x => x[0]));
     day.parts.forEach(p => {
-      if (p.cardIds) p.cardIds.forEach(id => { const q = vocabQ(id, p.kind === 'kanji'); if (q) qs.push(q); });
-      if (p.kind === 'grammar') qs.push(...fromItem(p.ref, 2), ...generatedFor(p.ref), ...grammarDrills(p.ref));
+      if (p.cardIds) p.cardIds.forEach(id => { if (!keepWords.has(id)) return; const q = vocabQ(id, p.kind === 'kanji'); if (q) qs.push(q); });
+      if (p.kind === 'grammar') {
+        const own = [...fromItem(p.ref, 2), ...generatedFor(p.ref), ...grammarDrills(p.ref)];
+        // Crash course: every grammar point still asked, 3 questions each, so the boss fits 20 min.
+        qs.push(...(day.cram ? shuffle(own).slice(0, 3) : own));
+      }
       if (p.kind === 'topic') qs.push(...fromItem(p.ref, 2), ...(window.MathGen ? window.MathGen.generate(p.ref, 1) : []));
     });
     (day.testFrom ? day.testFrom.previous : []).forEach(ref => {
@@ -1400,7 +1441,7 @@
   function renderTest(day, key, minutes) {
     const fresh = testQuestions(day);
     const g = game();
-    const todayMiss = GS.toFix(g, subjectId).filter(m => m.t >= new Date(date + 'T00:00:00').getTime()).map(m => Object.assign({ cat: m.cat }, m.ex));
+    const todayMiss = GS.toFix(g, subjectId).filter(m => m.t >= new Date((cramLesson() ? todayKey() : date) + 'T00:00:00').getTime()).map(m => Object.assign({ cat: m.cat }, m.ex));
     const bank = todayMiss.filter(b => !fresh.some(q => q.q === b.q && q.type === b.type));
     const list = shuffle(bank).concat(fresh);
     stopAll();
@@ -1420,6 +1461,7 @@
       pr.stars[key] = Math.max(pr.stars[key] || 0, stars);
       saveProgress(pr);
       // The test closes the session: tick it in the calendar too, so both views agree.
+      if (cramLesson()) return; // a crash course is not a calendar session
       const sessions = store.load('sf.done', {});
       const sessionId = date + ':' + subjectId + ':1';
       if (!sessions[sessionId]) { sessions[sessionId] = Date.now(); store.save('sf.done', sessions); }
@@ -1458,13 +1500,13 @@
   function home() {
     stopAll();
     view.section = null;
-    const day = plan[date];
+    const day = dayNow();
     renderChrome(day);
     if (!day) { $('lesson-main').innerHTML = '<section class="card"><p>Hôm nay môn này không có buổi học trong lịch.</p></section>'; return; }
     renderOverview(day);
   }
   function openSection(key) {
-    const day = plan[date];
+    const day = dayNow();
     const s = sectionsOf(day).find(x => x.key === key);
     if (!s) return;
     stopAll();
@@ -1595,7 +1637,7 @@
     cards = info.packs.filter(p => p.subjectId === subjectId).flatMap(p => p.cards);
     const lightDays = (settings.exams || []).map(e => e.date);
     plan = LP.build({ curriculum, cards, dates: curriculum.type === 'pe' ? [] : sessionDates(), lightDays });
-    if (!plan[date]) {
+    if (!cramLesson() && !plan[date]) {
       const next = Object.keys(plan).filter(k => !k.startsWith('__') && k >= date).sort()[0];
       if (next) date = next;
     }
