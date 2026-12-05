@@ -480,11 +480,60 @@
     const days = [];
     for (let i = 0; i < 7; i++) days.push(buildDay(addDays(monday, i), s, carry));
     days.forEach(d => applyCatchUp(d, s));
+    days.forEach(d => applyCram(d, s));
     // The missed day's sessions say where they went (they still count for its lesson plan).
     const movedTo = {};
     Object.keys(s.dayOverrides || {}).forEach(k => { const from = s.dayOverrides[k] && s.dayOverrides[k].catchUp; if (from) movedTo[from] = k; });
     days.forEach(d => { if (movedTo[d.key]) d.blocks.forEach(b => { if (b.type === 'study') b.movedTo = movedTo[d.key]; }); });
     return days;
+  }
+
+  /*
+   * Crash course in the calendar: dayOverrides[D].cram = { start: 'HH:MM', items: [{ subjectId,
+   * lesson, minutes }] }. The items are laid out one after the other from `start`, in focus
+   * sessions with short breaks (a long one every few sessions), like a normal evening. Each
+   * session carries cram = 'lesson:<lesson>' so "Vào học" opens that lesson's crash course.
+   * Whatever the day had in that time is cut; a school block it lands in ends at `start` (the
+   * learner is studying at home, so the rest of that school block is dropped too).
+   */
+  function applyCram(day, s) {
+    const over = s.dayOverrides && s.dayOverrides[day.key];
+    const cram = over && over.cram;
+    if (!cram || !cram.items || !cram.items.length || day.beforeStart) return;
+    const focus = s.focusMin || 50;
+    const added = [];
+    let t = toMin(cram.start);
+    const begin = t;
+    let n = 0;
+    cram.items.forEach((it, k) => {
+      let left = Number(it.minutes) || 0;
+      let part = 0;
+      while (left > 0) {
+        const len = Math.min(focus, left);
+        n++;
+        part++;
+        added.push({ type: 'study', subjectId: it.subjectId, cram: 'lesson:' + it.lesson, start: t, end: t + len, id: day.key + ':cram:' + it.subjectId + ':' + part });
+        t += len;
+        left -= len;
+        const last = left <= 0 && k === cram.items.length - 1;
+        if (!last) {
+          const long = n % (s.longBreakEvery || 3) === 0;
+          const brk = long ? (s.longBreakMin || 25) : (s.shortBreakMin || 10);
+          added.push({ type: 'break', long, start: t, end: t + brk, id: day.key + '@break@' + t });
+          t += brk;
+        }
+      }
+    });
+    const end = t;
+    const kept = [];
+    day.blocks.forEach(b => {
+      if (b.end <= begin || b.start >= end) return kept.push(b);
+      if (b.type === 'school') { if (b.start < begin) kept.push(Object.assign({}, b, { end: begin })); return; }
+      if (b.start < begin) kept.push(Object.assign({}, b, { end: begin }));
+      if (b.end > end && b.type !== 'study') kept.push(Object.assign({}, b, { start: end }));
+    });
+    day.blocks = kept.concat(added).filter(b => b.end > b.start).sort((a, b) => a.start - b.start);
+    day.cram = cram;
   }
 
   /*

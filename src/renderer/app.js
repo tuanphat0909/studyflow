@@ -62,6 +62,7 @@
 
   function goalFor(b) {
     if (b.type !== 'study' || !b.subjectId) return '';
+    if (b.cram) return 'Toàn bộ từ vựng, Kanji, ngữ pháp của ' + b.cram.slice(7) + ' · qua 🎯 Luyện tập từng chặng rồi hạ Boss';
     const date = String(b.id).slice(0, 10);
     // A subject with a curriculum shows the lesson of that day (same plan as the lesson window).
     const lesson = lessonPlans[b.subjectId] && lessonPlans[b.subjectId].plan[date];
@@ -96,7 +97,8 @@
     if (b.title) return (b.catchUpFrom ? 'Học bù ' + ddmm(S.parseDate(b.catchUpFrom)) + ' · ' : '') + b.title;
     switch (b.type) {
       case 'exam': return b.label;
-      case 'study': return (b.catchUpFrom ? 'Học bù ' + ddmm(S.parseDate(b.catchUpFrom)) + ' · ' : '') + ((subjectOf(b.subjectId) || {}).name || 'Tự học');
+      case 'study': if (b.cram) return '⚡ Ôn cấp tốc ' + b.cram.slice(7) + ' · ' + ((subjectOf(b.subjectId) || {}).name || '');
+        return (b.catchUpFrom ? 'Học bù ' + ddmm(S.parseDate(b.catchUpFrom)) + ' · ' : '') + ((subjectOf(b.subjectId) || {}).name || 'Tự học');
       case 'break': return b.long ? 'Nghỉ dài' : 'Nghỉ ngắn';
       case 'school': return 'Học ở trường';
       case 'rest':
@@ -405,8 +407,8 @@
         : '';
       // A session with a lesson plan opens that day's lesson. No free practice: study follows the plan.
       // A catch-up session (học bù) opens the lesson of the day it was moved from.
-      const lessonDate = b.catchUpFrom || day.key;
-      const hasLesson = b.type === 'study' && !b.movedTo && lessonPlans[b.subjectId] && lessonPlans[b.subjectId].plan[lessonDate];
+      const lessonDate = b.cram || b.catchUpFrom || day.key;
+      const hasLesson = b.type === 'study' && !b.movedTo && lessonPlans[b.subjectId] && (b.cram || lessonPlans[b.subjectId].plan[lessonDate]);
       const practice = hasLesson
         ? '<button type="button" class="practice-btn" data-lesson="' + esc(b.subjectId) + '" data-date="' + esc(lessonDate) + '">Vào học</button>'
         : '';
