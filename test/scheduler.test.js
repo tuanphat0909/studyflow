@@ -312,3 +312,19 @@ test('catchUp: a missed day is studied first on the catch-up evening, then that 
   // other days are untouched
   assert.deepEqual(days.find(d => d.key === '2026-12-03').blocks.map(b => b.id), plain.find(d => d.key === '2026-12-03').blocks.map(b => b.id));
 });
+
+test('cram: a crash course is laid out from its start time and cuts what was there', () => {
+  const s = settings({ startDate: '2026-11-30', dayOverrides: { '2026-12-05': { cram: { start: '11:15', items: [
+    { subjectId: 'jpd113', lesson: 'Bài 3', minutes: 120 }, { subjectId: 'jpd123', lesson: 'Bài 4', minutes: 150 }] } } } });
+  const day = week(s).find(d => d.key === '2026-12-05');
+  const cram = day.blocks.filter(b => b.cram);
+  assert.equal(S.fmt(cram[0].start), '11:15');
+  assert.equal(cram.filter(b => b.subjectId === 'jpd113').reduce((a, b) => a + b.end - b.start, 0), 120);
+  assert.equal(cram.filter(b => b.subjectId === 'jpd123').reduce((a, b) => a + b.end - b.start, 0), 150);
+  assert.ok(cram.every(b => b.cram === 'lesson:Bài 3' || b.cram === 'lesson:Bài 4'));
+  const sorted = day.blocks.slice().sort((a, b) => a.start - b.start);
+  for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i].start >= sorted[i - 1].end, 'overlap at ' + S.fmt(sorted[i].start));
+  const school = day.blocks.find(b => b.type === 'school');
+  if (school) assert.equal(S.fmt(school.end), '11:15');
+  assert.equal(new Set(day.blocks.map(b => b.id)).size, day.blocks.length, 'unique ids');
+});

@@ -198,7 +198,10 @@
     });
     if (day.phase === 'learn') out.push({ key: 'test', part: { kind: 'test' }, icon: 'memo', name: 'Kiểm tra cuối buổi', detail: 'bấm giờ', minutes: 20, fixed: true });
     // The minutes above are relative weights; fit them to the real length of today's session.
-    const total = sessionMinutes[date] || out.reduce((a, s) => a + s.minutes, 0);
+    // A crash course put in the calendar takes the minutes given there.
+    const cramMin = cramLesson() ? Object.values(settings.dayOverrides || {}).map(o => o && o.cram).filter(Boolean)
+      .flatMap(c => c.items || []).filter(it => it.subjectId === subjectId && 'lesson:' + it.lesson === date).reduce((a, it) => Math.max(a, Number(it.minutes) || 0), 0) : 0;
+    const total = sessionMinutes[date] || cramMin || out.reduce((a, s) => a + s.minutes, 0);
     return window.Curriculum.budget(out.map(s => Object.assign({}, s, { weight: s.minutes })), total);
   }
 
