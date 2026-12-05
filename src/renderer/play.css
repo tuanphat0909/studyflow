@@ -261,3 +261,9 @@
 
 /* crash course on one textbook lesson */
 .cram-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+
+/* speed: this question's own time bar */
+.q-timer { height: 10px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; margin: -4px 0 12px; }
+.q-timer span { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #ffd25a, #ff8a5b); transition: width .1s linear; }
+.q-timer span.low { background: #e8505b; }
+.retry-count { color: #e8505b; font-weight: 700; }

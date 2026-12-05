@@ -79,6 +79,32 @@
     keys.slice(0, keys.length - MAX_MISTAKES).forEach(k => delete g.mistakes[k]);
   }
 
+  // ---------- practice order: every item right once, misses come back ----------
+  /*
+   * retryQueue(n): items 0..n-1. A miss waits in a retry line; after a RIGHT answer the oldest
+   * waiting miss comes next, after a miss a new item comes (never the same question twice in a
+   * row). done() only when every item has been answered right.
+   */
+  function retryQueue(n) {
+    const fresh = Array.from({ length: n }, (_, k) => k);
+    const retry = [];
+    const cleared = new Set();
+    let lastOk = false;
+    return {
+      next() {
+        if (cleared.size >= n) return null;
+        if (lastOk && retry.length) return retry.shift();
+        if (fresh.length) return fresh.shift();
+        return retry.length ? retry.shift() : null;
+      },
+      hit(i) { cleared.add(i); lastOk = true; },
+      miss(i) { if (!retry.includes(i)) retry.push(i); lastOk = false; },
+      done: () => cleared.size >= n,
+      cleared: () => cleared.size,
+      waiting: () => retry.length,
+    };
+  }
+
   // ---------- weak-point categories ----------
   const PARTICLES = new Set(['は', 'が', 'を', 'に', 'へ', 'で', 'と', 'も', 'の', 'か', 'から', 'まで', 'より', 'や', 'ね', 'よ', '']);
   const KOSOADO = /^(これ|それ|あれ|どれ|この|その|あの|どの|ここ|そこ|あそこ|どこ|こちら|そちら|あちら|どちら)$/;
@@ -127,8 +153,9 @@
 
   // Stars of a round (0 = not passed).
   function roundStars(mode, r) {
-    if (mode === 'prac' || mode === 'chase') return r.hearts <= 0 ? 0 : Math.max(1, 3 - r.wrong);
-    if (mode === 'speed') { const t = r.thresholds || [6, 10, 14]; return r.ok >= t[2] ? 3 : r.ok >= t[1] ? 2 : r.ok >= t[0] ? 1 : 0; }
+    // Practice and speed end only when every item is right: stars from the misses on the way.
+    if (mode === 'prac' || mode === 'speed') return r.wrong === 0 ? 3 : r.wrong <= 2 ? 2 : 1;
+    if (mode === 'chase') return r.hearts <= 0 ? 0 : Math.max(1, 3 - r.wrong);
     if (mode === 'mock') { const s = r.total ? r.ok / r.total * 10 : 0; return s >= 9 ? 3 : s >= 7 ? 2 : s >= 5 ? 1 : 0; }
     if (mode === 'game') { const x = r.total ? r.ok / r.total : 0; return x >= 0.9 ? 3 : x >= 0.75 ? 2 : x >= 0.6 ? 1 : 0; }
     const x = r.total ? r.firstOk / r.total : 0; // boss / exam: right at the first try
@@ -201,7 +228,7 @@
   const SHOP = [
     ['heart', '🧧', 'Bùa thêm mạng', '+1 ❤️ cho một vòng Luyện tập / Đuổi bắt / Boss', 30],
     ['hint', '💡', 'Vé gợi ý', 'Loại 2 đáp án sai của một câu trắc nghiệm', 12],
-    ['clock', '⏱️', 'Đồng hồ', '+15 giây cho một vòng Tốc độ', 20],
+    ['clock', '⏱️', 'Đồng hồ', '+5 giây cho câu đang làm (Tốc độ / Đuổi bắt)', 20],
   ];
   function buy(g, id) {
     const it = SHOP.find(x => x[0] === id);
@@ -220,7 +247,7 @@
     return true;
   }
 
-  return { fresh, normalize, keyOf, answerOf, prior, markWrong, markRight, toFix, categoryOf, catName, catTip, CATS,
+  return { retryQueue, fresh, normalize, keyOf, answerOf, prior, markWrong, markRight, toFix, categoryOf, catName, catTip, CATS,
     coinsForRight, xpForRight, FEVER_AT, roundStars, addDay, streak, title, TITLES, QUESTS, questState, questBump, questMax,
     questList, claimQuest, SHOP, buy, useItem, collect };
 });

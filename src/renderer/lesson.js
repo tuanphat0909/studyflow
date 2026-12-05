@@ -224,9 +224,9 @@
     match: ['🃏', 'Ghép thẻ', 'Ghép từng cặp, nhiều màn · ít lỗi = nhiều ★'],
     balloon: ['🎈', 'Bắn bóng bay', 'Thấy nghĩa, bắn đúng từ trước khi bóng bay mất · qua: ≥60% đúng'],
     rain: ['☄️', 'Mưa chữ', 'Chữ rơi nhanh dần, bấm đúng nghĩa để phá · qua: ≥60% đúng'],
-    prac: ['🎯', 'Luyện tập', '10 câu · 3 ❤️ · giải thích từng câu · qua bậc này là xong phần'],
+    prac: ['🎯', 'Luyện tập', 'Mỗi câu một từ / ý khác nhau · câu sai quay lại đến khi đúng hết · qua bậc này là xong phần'],
     chase: ['👹', 'Đuổi bắt', 'Mỗi câu có giờ, quỷ đuổi theo · chậm hoặc sai là mất ❤️'],
-    speed: ['⚡', 'Tốc độ', 'Đúng càng nhiều càng tốt trước khi hết giờ · sai tái phạm −8 giây'],
+    speed: ['⚡', 'Tốc độ', 'Mỗi câu có thanh giờ riêng, ngắn dần · hết giờ = sai, phải làm lại đến khi đúng hết'],
   };
   const LEARN_DESC = { vocab: 'Thẻ lật + nghe · bảng tra', kanji: 'Thẻ Kanji: âm Hán Việt, cách đọc · bảng tra', grammar: 'Mục tiêu, bảng chia, quy tắc, ví dụ + thử làm', topic: 'Theory, tips, worked examples (giải từng bước)' };
   function ladderOf(kind) {
@@ -385,15 +385,17 @@
       if (step === 'learn') return renderVocabLearn(p, key);
       if (step === 'match') return renderMatch(p, key);
       if (step === 'balloon' || step === 'rain') { roundShell(key, heading, s.detail); return playGame(step, key, list, isKanji, $('exercises'), step); }
-      if (step === 'prac') { roundShell(key, heading, s.detail); return playRound(vocabQs(list, isKanji, 10), { mode: 'prac', sec: key, step, again: () => openStep(key, step) }); }
-      if (step === 'speed') { roundShell(key, heading + ' · 90 giây', s.detail); return playRound(vocabQs(list, isKanji, Math.max(24, list.length * 3)), { mode: 'speed', seconds: 90, thresholds: [8, 13, 18], sec: key, step, again: () => openStep(key, step) }); }
+      // One question per word (distinct words), at most 15 a round.
+      const n = Math.min(15, list.length);
+      if (step === 'prac') { roundShell(key, heading + ' · ' + n + (isKanji ? ' chữ' : ' từ'), s.detail); return playRound(vocabQs(list, isKanji, n), { mode: 'prac', sec: key, step, again: () => openStep(key, step) }); }
+      if (step === 'speed') { roundShell(key, heading + ' · ' + n + (isKanji ? ' chữ' : ' từ'), s.detail); return playRound(vocabQs(list, isKanji, n), { mode: 'speed', sec: key, step, again: () => openStep(key, step) }); }
     }
     if (p.kind === 'grammar') {
       const g = itemById(p.ref);
       if (step === 'learn') return renderGrammar(p, key, 'learn');
       const all = grammarList(g);
       if (step === 'prac' || step === 'chase') { roundShell(key, heading, g.title); return playRound(spread(all, 10), { mode: step, sec: key, step, again: () => openStep(key, step) }); }
-      if (step === 'speed') { roundShell(key, heading + ' · 90 giây', g.title); return playRound(shuffle(all), { mode: 'speed', seconds: 90, thresholds: [5, 8, 11], sec: key, step, again: () => openStep(key, step) }); }
+      if (step === 'speed') { roundShell(key, heading + ' · 10 câu', g.title); return playRound(spread(all, 10), { mode: 'speed', sec: key, step, again: () => openStep(key, step) }); }
     }
     if (p.kind === 'topic' || p.kind === 'mixed') {
       const topics = (p.refs || [p.ref]).map(itemById).filter(Boolean);
@@ -406,9 +408,9 @@
         return playRound(list, { mode: 'prac', sec: key, step, again: () => openStep(key, step) });
       }
       if (step === 'speed') {
-        const list = shuffle(topics.flatMap(t => tag((t.exercises || []).concat(gen(t.id, 12)), t.id)));
-        roundShell(key, heading + ' · 3 phút', topics[0].title);
-        return playRound(list, { mode: 'speed', seconds: 180, thresholds: [2, 4, 6], sec: key, step, again: () => openStep(key, step) });
+        const list = shuffle(topics.flatMap(t => tag(gen(t.id, p.refs ? 2 : 6), t.id))).slice(0, 6);
+        roundShell(key, heading + ' · ' + list.length + ' bài', topics[0].title);
+        return playRound(list, { mode: 'speed', sec: key, step, again: () => openStep(key, step) });
       }
     }
   }
@@ -861,12 +863,24 @@
   function playRound(list, opts) {
     const mode = opts.mode;
     const host = $('exercises');
-    const finite = mode === 'prac' || mode === 'chase';
+    const finite = mode === 'chase';
+    /*
+     * Practice and speed: every item must be answered right once. A missed item waits in a
+     * retry line and comes back right after the next RIGHT answer (oldest miss first); after a
+     * miss a new item comes, so the same question is not asked twice in a row. The round ends
+     * only when every item is right — never because a count or a clock ran out.
+     */
+    const retryMode = mode === 'prac' || mode === 'speed';
     const r = { hearts: finite ? 3 : Infinity, maxHearts: 3, wrong: 0, ok: 0, served: 0, combo: 0, best: 0, coins: 0, xp: 0, fever: false,
       redeemed: 0, repeats: 0, crit: 0, missed: [], left: opts.seconds || 0, usedHeart: false };
     const first = list.map(() => undefined);
     const cleared = new Set();
     let queue = list.map((_, k) => k);
+    const rq = GS.retryQueue(list.length);
+    // A repeat (from an earlier day) is penalised once per round; missing again what was just
+    // missed in this round is part of fixing it, not a repeat.
+    const priorAtStart = new Set(list.filter(ex => GS.prior(game(), ex)).map(GS.keyOf));
+    const penalized = new Set();
     let cur = null;
     let over = false;
     let waiting = false;
@@ -881,25 +895,27 @@
       const hearts = finite ? '<span class="hearts" title="Mạng">' + '❤️'.repeat(Math.max(0, r.hearts)) + '🤍'.repeat(Math.max(0, r.maxHearts - r.hearts)) + '</span>' : '';
       let left;
       let pct;
-      if (mode === 'speed') { left = '<span class="timer" id="round-time">⏱ ' + fmtSec(r.left) + '</span><span class="count">✅ ' + r.ok + '</span>'; pct = r.left / (opts.seconds || 90) * 100; }
+      if (retryMode) { left = '<span class="count">Đúng ' + cleared.size + '/' + list.length + '</span>' + (rq.waiting() ? '<span class="count retry-count">↺ ' + rq.waiting() + ' câu sai chờ làm lại</span>' : ''); pct = cleared.size / list.length * 100; }
       else if (mode === 'boss') { left = '<span class="timer" id="round-time">⏱ ' + fmtSec(r.left) + '</span>'; pct = cleared.size / list.length * 100; }
       else { left = '<span class="count">Câu ' + Math.min(r.served, list.length) + '/' + list.length + '</span>'; pct = (r.served - 1) / list.length * 100; }
       const badge = r.fever ? '<span class="combo fever">🔥 FEVER ×' + r.combo + '</span>' : r.combo >= 3 ? '<span class="combo">Combo x' + r.combo + '</span>' : '';
       const items = mode === 'mock' ? '' : '<span class="items">' +
         (cur && list[cur.idx].options && cur.st.result === undefined ? '<button type="button" class="item-btn" data-item="hint" title="Loại 2 đáp án sai"' + (g.items.hint ? '' : ' disabled') + '>💡' + g.items.hint + '</button>' : '') +
         (finite && !r.usedHeart ? '<button type="button" class="item-btn" data-item="heart" title="+1 mạng"' + (g.items.heart ? '' : ' disabled') + '>🧧' + g.items.heart + '</button>' : '') +
-        (mode === 'speed' ? '<button type="button" class="item-btn" data-item="clock" title="+15 giây"' + (g.items.clock ? '' : ' disabled') + '>⏱️' + g.items.clock + '</button>' : '') + '</span>';
+        ((mode === 'speed' || mode === 'chase') && cur && cur.st.result === undefined ? '<button type="button" class="item-btn" data-item="clock" title="+5 giây cho câu này"' + (g.items.clock ? '' : ' disabled') + '>⏱️' + g.items.clock + '</button>' : '') + '</span>';
       const boss = mode === 'boss' ? '<div class="boss"><span class="boss-face' + (cur && cur.hit ? ' hit' : '') + '">👹</span><div class="boss-hp"><span style="width:' + (hpLeft() / list.length * 100) + '%"></span></div><b>' + hpLeft() + '/' + list.length + ' HP</b></div>' : '';
       const chase = mode === 'chase' ? '<div class="chase-track"><span class="flag">🏁</span><span class="runner">🏃</span><span class="oni" id="oni">👹</span></div>' : '';
-      return '<div class="play-hud"><div class="play-bar' + (mode === 'speed' ? ' time' : '') + '"><span style="width:' + Math.max(0, Math.min(100, pct)) + '%"></span></div>' +
-        '<div class="play-stats">' + hearts + left + badge + '<span class="coins">🪙 ' + (r.coins >= 0 ? '+' : '') + r.coins + '</span>' + items + '</div></div>' + boss + chase;
+      // Speed: this question's own time bar (it restarts with every question and gets shorter).
+      const qbar = mode === 'speed' ? '<div class="q-timer"><span id="qbar"></span></div>' : '';
+      return '<div class="play-hud"><div class="play-bar"><span style="width:' + Math.max(0, Math.min(100, pct)) + '%"></span></div>' +
+        '<div class="play-stats">' + hearts + left + badge + '<span class="coins">🪙 ' + (r.coins >= 0 ? '+' : '') + r.coins + '</span>' + items + '</div></div>' + boss + chase + qbar;
     };
     const draw = shake => {
       const ex = list[cur.idx];
       const st = cur.st;
       const pri = mode === 'mock' ? null : GS.prior(game(), ex);
       const warn = pri && st.result === undefined ? '<div class="warn-prior">⚠️ Câu này em từng sai ' + pri.n + ' lần. ' +
-        (finite ? 'Sai nữa: <b>mất 2 ❤️, −3🪙</b> · Đúng: <b>+3🪙</b>' : mode === 'speed' ? 'Sai nữa: <b>−8 giây</b> · Đúng: +3🪙' : 'Đúng: <b>+3🪙</b> rửa lỗi') + '</div>' : '';
+        (finite ? 'Sai nữa: <b>mất 2 ❤️, −3🪙</b> · Đúng: <b>+3🪙</b>' : retryMode ? 'Sai nữa: <b>−3🪙</b> · Đúng: <b>+3🪙</b> rửa lỗi' : 'Đúng: <b>+3🪙</b> rửa lỗi') + '</div>' : '';
       let after = '';
       if (mode !== 'mock') {
         if (st.result === true) after = '<p class="praise">' + esc(cur.praise) + (cur.redeemed ? ' · 🧹 Rửa lỗi +3🪙' : '') + (cur.crit ? ' · 💥 Chí mạng!' : '') + '</p>';
@@ -949,6 +965,7 @@
         GS.questMax(g, day, 'combo', r.combo);
         if (card && GS.collect(g, subjectId, card.id)) { GS.questBump(g, day, 'col'); colPop(Dr.plainWord(card.front)); }
         if (mode === 'boss') { cleared.add(idx); cur.hit = true; if (r.combo >= 3) { cur.crit = true; r.crit++; } }
+        if (retryMode) { cleared.add(idx); rq.hit(idx); }
         saveGame(g);
         cur.redeemed = redeemed;
         cur.praise = PRAISE[Math.floor(Math.random() * PRAISE.length)];
@@ -958,14 +975,17 @@
         advance = setTimeout(next, mode === 'speed' ? 380 : 750);
         return;
       }
-      const repeat = GS.markWrong(g, ex, catOf(ex), subjectId);
+      const k = GS.keyOf(ex);
+      const markedRepeat = GS.markWrong(g, ex, catOf(ex), subjectId);
+      const repeat = retryMode ? priorAtStart.has(k) && !penalized.has(k) : markedRepeat;
+      if (retryMode && repeat) penalized.add(k);
       r.wrong++;
       r.combo = 0;
       r.fever = false;
       // The notebook is where mistakes get fixed: no penalty there.
       if (repeat && mode !== 'review') { r.repeats++; r.coins -= 3; g.coins = Math.max(0, g.coins - 3); }
       if (finite) r.hearts -= repeat ? 2 : 1;
-      if (mode === 'speed' && repeat) r.left = Math.max(0, r.left - 8);
+      if (retryMode) rq.miss(idx);
       if (mode === 'boss') queue.push(idx);
       if (!r.missed.includes(ex)) r.missed.push(ex);
       saveGame(g);
@@ -983,11 +1003,16 @@
       if (over) return;
       waiting = false;
       if (finite && r.hearts <= 0) return finish();
-      if (mode === 'speed' && r.left <= 0) return finish();
       if (mode === 'boss' && cleared.size >= list.length) return finish();
-      queue = queue.filter(i => mode !== 'boss' || !cleared.has(i));
-      if (!queue.length) { if (mode === 'speed') queue = shuffle(list.map((_, k) => k)); else return finish(); }
-      const idx = queue.shift();
+      let idx;
+      if (retryMode) {
+        idx = rq.next();
+        if (idx === null) return finish();
+      } else {
+        queue = queue.filter(i => mode !== 'boss' || !cleared.has(i));
+        if (!queue.length) return finish();
+        idx = queue.shift();
+      }
       cur = { idx, st: {}, hidden: [] };
       r.served++;
       draw(false);
@@ -999,6 +1024,20 @@
           const f = Math.min(1, (Date.now() - t0) / limit);
           const oni = $('oni');
           if (oni) oni.style.left = (4 + f * 78) + '%';
+          if (f >= 1 && cur && cur.idx === idx && cur.st.result === undefined) { cur.st.result = false; settle(false, true); }
+        }, 100);
+      }
+      if (mode === 'speed') {
+        // Each question has its own time, shorter as more items are done (never under 45%).
+        const ex = list[idx];
+        const base = ex.options ? 10 : ex.type === 'number' ? 45 : 18;
+        const limit = base * Math.max(0.45, Math.pow(0.93, cleared.size)) * 1000;
+        const t0 = Date.now();
+        cur.extra = 0;
+        qTimer = setInterval(() => {
+          const f = Math.min(1, (Date.now() - t0) / (limit + cur.extra));
+          const bar = $('qbar');
+          if (bar) { bar.style.width = ((1 - f) * 100) + '%'; bar.classList.toggle('low', f > 0.7); }
           if (f >= 1 && cur && cur.idx === idx && cur.st.result === undefined) { cur.st.result = false; settle(false, true); }
         }, 100);
       }
@@ -1020,15 +1059,16 @@
       if (opts.sec && opts.step) saveStep(opts.sec, opts.step, stars, mode === 'speed' ? r.ok : r.xp);
       if (opts.onFinish) opts.onFinish({ stars, first, r });
       const titleText = {
-        prac: r.hearts <= 0 ? 'Hết mạng rồi!' : 'Qua màn Luyện tập!',
+        prac: 'Đúng hết ' + list.length + ' câu · qua màn Luyện tập!',
         chase: r.hearts <= 0 ? 'Bị quỷ bắt rồi!' : 'Chạy thoát quỷ!',
-        speed: 'Hết giờ! ' + r.ok + ' câu đúng',
+        speed: 'Đúng hết ' + list.length + ' câu · xong vòng Tốc độ!',
         boss: stars ? 'Hạ Boss!' : 'Boss vẫn còn đứng…',
         mock: 'Điểm thi thử: ' + (Math.round(r.ok / list.length * 100) / 10) + '/10',
         review: 'Ôn sổ lỗi xong!',
       }[mode];
       const stats = mode === 'mock' ? [[r.ok + '/' + list.length, 'câu đúng']]
         : mode === 'boss' ? [[firstOk + '/' + list.length, 'đúng ngay lần đầu'], ['x' + r.best, 'combo dài nhất'], [String(r.crit), 'đòn chí mạng']]
+        : retryMode ? [[String(r.wrong), mode === 'speed' ? 'lần sai / hết giờ' : 'lần sai'], ['x' + r.best, 'combo dài nhất'], [String(r.redeemed), 'lỗi cũ đã rửa']]
         : [[r.ok + '/' + r.served, 'câu đúng'], ['x' + r.best, 'combo dài nhất'], [String(r.redeemed), 'lỗi đã rửa']];
       resultScreen(host, { stars: mode === 'review' ? 3 : stars, title: titleText, stats, coins: r.coins, missed: r.missed, sec: opts.sec, step: opts.step,
         note: r.repeats ? 'Có ' + r.repeats + ' lỗi tái phạm: xem kỹ phần câu sai bên dưới.' : '' });
@@ -1073,23 +1113,21 @@
         if (!finite || r.usedHeart || !GS.useItem(g, 'heart')) return;
         r.usedHeart = true; r.hearts++; r.maxHearts++;
       } else if (id === 'clock') {
-        if (mode !== 'speed' || !GS.useItem(g, 'clock')) return;
-        r.left += 15;
+        if ((mode !== 'speed' && mode !== 'chase') || cur.st.result !== undefined || !GS.useItem(g, 'clock')) return;
+        cur.extra = (cur.extra || 0) + 5000;
       }
       saveGame(g);
       window.UI.sfx.pop();
       draw(false);
     };
     handlers.stopPlay = () => { over = true; clearTimeout(advance); clearInterval(tick); clearInterval(qTimer); };
-    if (mode === 'speed' || mode === 'boss') {
+    if (mode === 'boss') {
       tick = setInterval(() => {
         if (over) return clearInterval(tick);
         r.left--;
         const el = $('round-time');
         if (el) el.textContent = '⏱ ' + fmtSec(r.left);
-        const bar = host.querySelector('.play-bar.time span');
-        if (bar) bar.style.width = Math.max(0, r.left / (opts.seconds || 90) * 100) + '%';
-        if (r.left <= 0) { if (mode === 'boss' || !waiting) finish(); }
+        if (r.left <= 0) finish();
       }, 1000);
     }
     next();
